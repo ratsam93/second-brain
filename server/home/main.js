@@ -18,7 +18,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function environment(given, version = "") {
   const missing = NEEDED.filter((name) => !given[name]?.trim());
-  if (missing.length) throw new Error(`Fill these in: ${missing.join(", ")}`);
+  if (missing.length) throw Object.assign(new Error(`Fill these in: ${missing.join(", ")}`), { setting: true });
   const taken = [...NEEDED, "MCP_KEY", "PUBLIC_URL", "TIMEZONE", "QUICK_LOOK", "SPOKEN_QUESTIONS", ...PROVIDERS.map((p) => p.key)];
   const env = Object.fromEntries(taken.map((name) => [name, given[name]?.trim() || undefined]));
   return { ...env, PUBLIC_URL: env.PUBLIC_URL?.replace(/\/+$/, ""), HOME: true, VERSION: version,
@@ -90,6 +90,7 @@ const JOBS = { "17 * * * *": (now) => Math.floor((now - 17 * 60_000) / HOUR),
 export async function clock(env, now = Date.now()) {
   const { sqlite } = env.DB;
   sqlite.exec("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  await worker.scheduled({ cron: "* * * * *" }, env).catch((error) => console.log(`reminders failed: ${error?.name}`));
   for (const [cron, turn] of Object.entries(JOBS)) {
     const last = sqlite.prepare("SELECT value FROM state WHERE key = ?").get(cron)?.value;
     if (last === String(turn(now))) continue;
@@ -172,5 +173,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // Started by another program: end with it, also if that one was stopped the hard way.
   if (process.env.END_WITH_PARENT) process.stdin.on("end", end).resume();
   for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, end);
-  await run().then(() => process.exit(0)).catch((error) => { console.error(error.message); process.exit(2); });
+  await run().then(() => process.exit(0)).catch((error) => { console.error(error.message); process.exit(error.setting ? 2 : 1); });
 }

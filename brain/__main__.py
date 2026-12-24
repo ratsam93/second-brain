@@ -3,7 +3,7 @@
 analyze      collect, read, link and back up. Windows runs this every 10 minutes
 ask "..."    ask from the PC
 doctor       check everything without changing anything, and say what to do
-update       once a month: newer helper programs, then the owner's servers
+update       once a month: the newest program and helper programs, then the owner's servers
 collect      only fetch what is waiting
 graph        only link the notes again and make the day's backup
 connect      let Telegram send the bot's messages to the server. Only for its owner
@@ -119,8 +119,9 @@ def main(argv):
             return None if "--log" in argv else print(
                 "Another run is still working. Please try again in a few minutes.")
         if command == "update":
-            try:
-                guest = Server(cfg["SERVER_URL"], cfg["SERVER_KEY"]).guest()
+            try:  # the owner's is not asked, because an update may be what repairs it
+                owner = cfg.get("SERVER_KIND") in ("pc", "own") or cfg.get("DATABASE_ID")
+                guest = not owner and Server(cfg["SERVER_URL"], cfg["SERVER_KEY"]).guest()
             except OSError:
                 sys.exit("The server cannot be reached, so nothing was updated. Check the internet connection and "
                          "try again.")

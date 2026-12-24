@@ -32,8 +32,9 @@ test("every step in its order, with the version", async () => {
   const steps = ["status", "--test", "brain backup", "migrations apply second-brain --remote", "deploy --var VERSION:abc1234", "archive HEAD:server", "ssh"];
   assert.deepEqual(steps.map(at), steps.map(at).toSorted((a, b) => a - b));
   assert.ok(steps.every((s) => at(s) >= 0));
-  assert.equal(String(ran.at(-1).input), "files");
-  assert.match(ran.at(-1).line, /echo abc1234 > version; .*build --pull/);
+  const ssh = ran.find((r) => r.line.startsWith("ssh"));
+  assert.equal(String(ssh.input), "files");
+  assert.match(ssh.line, /echo abc1234 > version; .*build --pull/);
   assert.match(said.at(-1), /abc1234 is live on both servers/);
 });
 
@@ -46,7 +47,8 @@ test("it stops at the first problem, before anything later", async () => {
     ["brain backup", /the backup failed/, 3], ["migrations", /old version is still live/, 4],
     ["wrangler.js deploy", /old version is still live/, 5], ["ssh", /own server was not updated/, 7]]) {
     ran = []; failing = step;
-    await assert.rejects(go(), words);
+    versions["https://cf.example"] = step === "ssh" ? "abc1234" : "old";
+    await assert.rejects(go(), (error) => words.test(error.message) && Boolean(error.live) === (step === "ssh"));
     assert.equal(order().length, done, step);
   }
 });
@@ -54,6 +56,33 @@ test("it stops at the first problem, before anything later", async () => {
 test("both servers must report the new version", async () => {
   versions["https://vps.example"] = "old";
   await assert.rejects(go(), /Your own server does not report version abc1234 .* but old/);
+});
+
+test("if Cloudflare fails after it took the new version, that is not called the old one", async () => {
+  for (const [found, words, all] of [["old", "the reason", false], ["abc1234", "the reason", true], [undefined, "the reason", true], ["old", "Uploaded second-brain", true]]) {
+    const marks = [];
+    const half = { ...world, version: async () => found, run: async (program, args, more) => {
+      if (args[0] === "update-ref") marks.push(args.slice(1).join(" "));
+      if (args[0] === "show-ref") return { ok: false, out: Buffer.from(""), all: "" };
+      return args.includes("--var") ? { ok: false, out: Buffer.from(""), all: words } : world.run(program, args, more);
+    } };
+    await assert.rejects(deploy({ server: live.server }, () => {}, half), (error) => Boolean(error.live) === all);
+    assert.deepEqual(marks, ["refs/second-brain/live HEAD", ...(all ? [] : ["-d refs/second-brain/live"])]);
+  }
+});
+
+test("a server that does not start can be repaired: then the update goes on without a new backup", async () => {
+  failing = "brain backup";
+  const copied = [];
+  for (const kind of ["cloudflare", "own", "pc"]) {
+    ran = [];
+    let marked = false;
+    const down = { ...world, version: async () => { if (kind === "pc" ? !marked : !order().includes(kind === "own" ? "ssh" : "wrangler.js deploy")) throw new Error("down"); return "abc1234"; },
+      mark: () => { marked = true; }, copy: (now) => { copied.push(now); return "data/copy"; } };
+    await deploy({ kind, server: live.server, host: live.host }, (text) => said.push(text), down);
+    assert.match(said.at(-1), /is live/);
+  }
+  assert.deepEqual(copied, ["abc1234"], "the database on this PC is copied first");
 });
 
 test("without an own server, and with a wrong sign-in for it", async () => {

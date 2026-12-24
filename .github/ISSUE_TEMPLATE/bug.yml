@@ -1,0 +1,41 @@
+name: Something does not work
+description: The bot, the setup or the notes do something wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everybody can read this.** Do not paste keys, tokens, your file `.env`, private notes or pictures of your chat. Make up an example instead.
+        If it lets somebody read what is not theirs, [report it privately](https://github.com/ratsam93/second-brain/security/advisories/new).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: With the steps, so that somebody else can see it too.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does your server run?
+      options: [Cloudflare, This PC, My own Linux server, I use somebody else's bot, It is not set up yet]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "What this shows in the program's folder: git rev-parse --short HEAD"
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What the doctor says
+      description: "The lines with LOOK from: python -m brain doctor. Read them before you paste them, and take out addresses and names."
+      render: text
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private things
+      options:
+        - label: There are no keys, tokens or private notes in this.
+          required: true

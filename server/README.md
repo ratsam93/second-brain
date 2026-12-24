@@ -106,14 +106,13 @@ number, and only add to the database, because the old code goes on working durin
 it refuses code that is not committed, runs both test suites, copies the server's tables into the vault, applies
 the new migrations, deploys Cloudflare, sends the committed files to your own server and rebuilds its container
 with the newest base image. Then it checks that both report the same version (`x-version` in the answer to `GET /`).
-It needs `npm install --prefix server` once and, in the main `.env`, `DATABASE_ID`, `VPS_URL` and `VPS_SSH`.
+It gets Cloudflare's tool by itself, and needs, in the main `.env`, `DATABASE_ID`, `VPS_URL` and `VPS_SSH`.
 `wrangler.jsonc` holds nothing of yours, so use `node server/wrangler.mjs deploy`, never `npx wrangler deploy`.
 
-Turn the PC's job off before you get the new code, so that it does not meet the old server:
+`python -m brain update` does all of this too, after it got the newest version of the program (only forward, `git merge
+--ff-only`), renewed the helper programs on the PC and raised the tunnel's version in `vps/compose.yml`. The PC's job waits
+meanwhile, so that it does not meet the old server. If you get new code by hand, turn that job off before:
 `Disable-ScheduledTask "Second brain"`, and afterwards `Enable-ScheduledTask "Second brain"`.
-
-`python -m brain update` once a month also raises the tunnel's version in `vps/compose.yml` and renews the helper
-programs on the PC.
 
 ## Daily use
 
@@ -153,6 +152,10 @@ programs on the PC.
   photo, recording or file only after 3 minutes.
 - "Remember that I am vegetarian" or "always put cafes in Work places" teaches a rule. It is not saved as a note.
   `/memory` shows all rules, and "forget that rule" takes the last one away.
+- "Remind me to call Raj on Friday at 5" sets a reminder (`src/reminders.js`, the time is read in `src/when.js`). A job that
+  runs every minute sends what is due. It is not saved as a note, unless it has a link or a file. Only if the time in the owner's words
+  is unclear is the free AI asked for it, never for something private. `/reminders` lists them, at most 200 for each person. While
+  your own server stands in for Cloudflare, no reminder comes: what is due comes once Cloudflare works again.
 - When the PC cannot tell what you want with something, it asks. Answer or press Skip.
 - Photos and recordings are deleted 10 days after they were sent, once their note holds the text. Reply
   "keep this photo" to keep one.

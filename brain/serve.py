@@ -73,4 +73,8 @@ def run(read_settings, log, pause=time.sleep, quiet=False):
         if child.returncode in (TAKEN, WRONG):
             return child.returncode
         short = short + 1 if time.monotonic() - start < 60 else 0
-        pause(min(5 * 2 ** short, 300))
+        for _ in range(min(5 * 2 ** short, 300) // 5):  # a repaired version or setting is tried at once
+            if _stamp() != seen:
+                short = 0
+                break
+            pause(5)

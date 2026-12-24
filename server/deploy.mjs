@@ -1,14 +1,17 @@
 // node server/deploy.mjs   Run on the PC. Puts the committed version live, wherever your server is: at Cloudflare
 // (and on your own server behind it), on your own server alone, or on this PC. SERVER_KIND in .env says which.
-// It stops at the first problem, and says what is live by then.
+// It stops at the first problem, and says what is live by then. It ends with 1 if the new version is live nowhere, and
+// with 3 if it may be live somewhere: brain/update.py goes back to the version before only after a 1.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const SERVER = fileURLToPath(new URL(".", import.meta.url));
 export const WRANGLER = fileURLToPath(new URL("node_modules/wrangler/bin/wrangler.js", import.meta.url));
 export const CONFIG = fileURLToPath(new URL("wrangler.local.jsonc", import.meta.url)); // made by writeConfig()
+const LIVE = "refs/second-brain/live", BEFORE = "refs/second-brain/before"; // see brain/update.py
 export const FOLDER = "/opt/second-brain"; // on your own server
 export const HOST = /^[\w.-]+@[\w.-]+$/;
 export const ENV_FILE = `${ROOT}.env`;
@@ -38,7 +41,27 @@ export const real = {
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   // `python -m brain serve` sees this file change and starts the server again.
   mark: (now) => writeFileSync(`${SERVER}/version`, `${now}\n`),
+  // The database of a server on this PC that does not run, so nothing writes to it.
+  copy: (now) => {
+    const files = readdirSync(`${ROOT}data`).filter((name) => /^brain\.sqlite(-wal)?$/.test(name));
+    if (!files.includes("brain.sqlite")) throw new Error("Nothing was changed: the server does not answer, and its database is not in the folder data.");
+    // A name of its own each time: a second try must not write over the good copy.
+    const copy = `before-${now}-${new Date().toISOString().replace(/\D/g, "").slice(0, 17)}.sqlite`;
+    for (const name of files) copyFileSync(`${ROOT}data/${name}`, `${ROOT}data/${copy}${name.slice("brain.sqlite".length)}`, constants.COPYFILE_EXCL);
+    return `data/${copy}`;
+  },
 };
+
+// Gets Cloudflare's tool if it is missing, or if a new version of the program asks for a newer one.
+export async function cloudflareTool(say, { run } = real, folder = SERVER) {
+  const changed = (...path) => statSync(join(folder, ...path), { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  // npm writes this file last, so without it an installation stopped half-way.
+  if (changed("node_modules", ".package-lock.json") > changed("package-lock.json")) return;
+  say("Getting Cloudflare's tool ...");
+  const npm = join(process.execPath, "..", "node_modules", "npm", "bin", "npm-cli.js");
+  const done = await run(process.execPath, [npm, "ci", "--prefix", folder, "--no-fund", "--no-audit"]);
+  if (!done.ok) throw new Error(`Nothing was changed: Cloudflare's tool could not be installed.\n\n${done.all.slice(-2000)}`);
+}
 
 export const composeFile = (kind) => (kind === "own" ? "home/compose.yml" : "vps/compose.yml");
 
@@ -50,12 +73,18 @@ export async function sendFiles({ host, kind }, now, need, problem) {
     `set -e; cd ${FOLDER}; tar -xf -; echo ${now} > version; ${compose} build --pull; ${compose} up -d`], { input: files });
 }
 
-export async function deploy({ kind = "cloudflare", server, vps, host }, say, { run, version, wait, mark } = real) {
+export async function deploy({ kind = "cloudflare", server, vps, host }, say, { run, version, wait, mark, copy } = real) {
   const need = async (problem, ...command) => {
     const done = await run(...command);
     if (!done.ok) throw new Error(`${problem}\n\n${done.all.slice(-3000)}`);
     return done.out;
   };
+  // From here on the new version may be live.
+  // git keeps that too, so that brain/update.py knows it even if this is stopped.
+  const git = async (...words) => (await run("git", words)).ok;
+  const mayBeLive = async () => (await git("show-ref", "--verify", "--quiet", LIVE)) || !(await need("git could not store which version goes live.", "git", ["update-ref", LIVE, "HEAD"]));
+  const settled = async () => { for (const ref of [LIVE, BEFORE]) await git("update-ref", "-d", ref); };
+  const live = async (work) => { try { return await work(); } catch (error) { throw Object.assign(error, { live: true }); } };
   const answers = async (servers) => {
     say("Checking that the new version answers ...");
     for (const [name, url] of servers) {
@@ -87,13 +116,29 @@ export async function deploy({ kind = "cloudflare", server, vps, host }, say, { 
   if (bad.length) throw new Error(`Nothing was changed: a test failed.\n\n${bad.map((t) => t.all.slice(-3000)).join("\n\n")}`);
 
   say("Making a backup of the server ...");
-  await need("Nothing was changed: the backup failed.", "python", ["-m", "brain", "backup"]);
+  let down = false;
+  const backup = await run("python", ["-m", "brain", "backup"]);
+  if (!backup.ok) {
+    let up = null;
+    for (let n = 0; n < 3 && !up; n++) { if (n) await wait(5000); up = await version(server).catch(() => null); }
+    if (up) throw new Error(`Nothing was changed: the backup failed.\n\n${backup.all.slice(-3000)}`);
+    // Otherwise a version that does not start could never be repaired.
+    down = true;
+    say(kind === "pc" ? `The server does not answer. Its database was copied to ${copy(now)}, and the update goes on to repair it.`
+      : "The server does not answer, so there is no new backup. The daily ones are in the vault, in .brain/backups. The update goes on to repair the server.");
+  }
   if (kind !== "cloudflare") {
     // These update their own database when they start.
     say("Updating the server ...");
-    if (kind === "own") await sendFiles({ host, kind }, now, need, "The server was not updated. The old version is still live. Run this again.");
-    else await mark(now);
-    await answers([["The server", server]]);
+    await mayBeLive();
+    await live(async () => {
+      if (kind === "own") await sendFiles({ host, kind }, now, need, "The server was not updated. The old version should still be live. Run this again.");
+      else await mark(now);
+      // What starts it may have given up too. If it runs already, this does nothing.
+      if (kind === "pc" && down) await run("powershell", ["-NoProfile", "-Command", "Start-ScheduledTask 'Second brain server'"]);
+      await answers([["The server", server]]);
+    });
+    await settled();
     return say(`Done. Version ${now} is live.`);
   }
   say("Updating the database ...");
@@ -101,14 +146,24 @@ export async function deploy({ kind = "cloudflare", server, vps, host }, say, { 
   await need("The database was not updated. The old version is still live.",
     process.execPath, [WRANGLER, "d1", "migrations", "apply", "second-brain", "--remote", "--config", CONFIG], { cwd: SERVER });
   say("Updating Cloudflare ...");
-  await need("Cloudflare was not updated. The old version is still live.",
-    process.execPath, [WRANGLER, "deploy", "--var", `VERSION:${now}`, "--config", CONFIG], { cwd: SERVER });
-
-  if (vps) {
-    say("Updating your own server ...");
-    await sendFiles({ host, kind }, now, need, "Cloudflare has the new version, but your own server was not updated. Run this again.");
+  const earlier = await mayBeLive();
+  const sent = await run(process.execPath, [WRANGLER, "deploy", "--var", `VERSION:${now}`, "--config", CONFIG], { cwd: SERVER });
+  if (!sent.ok) {
+    // It can also fail after the new version is live, for example at the times when Cloudflare starts it.
+    let old = !/uploaded|deployed|trigger|version id/i.test(sent.all);
+    for (let n = 0; old && n < 3; n++) { if (n) await wait(5000); const found = await version(server).catch(() => null); old = Boolean(found) && found !== now; }
+    if (old && !earlier) await git("update-ref", "-d", LIVE);
+    throw Object.assign(new Error(`${old ? "Cloudflare was not updated. The old version is still live." : "Cloudflare did not finish. It may have the new version already. Run this again."}\n\n${sent.all.slice(-3000)}`), { live: !old });
   }
-  await answers([["Cloudflare", server], ["Your own server", vps]]);
+
+  await live(async () => {
+    if (vps) {
+      say("Updating your own server ...");
+      await sendFiles({ host, kind }, now, need, "Cloudflare has the new version, but your own server was not updated. Run this again.");
+    }
+    await answers([["Cloudflare", server], ["Your own server", vps]]);
+  });
+  await settled();
   say(`Done. Version ${now} is live${vps ? " on both servers" : ""}.`);
 }
 
@@ -184,10 +239,13 @@ export const writeConfig = (cfg) => writeFileSync(CONFIG, ownConfig(readFileSync
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const cfg = settings();
-    if (cfg.kind === "cloudflare") writeConfig(cfg);
+    if (cfg.kind === "cloudflare") {
+      writeConfig(cfg);
+      await cloudflareTool(console.log);
+    }
     await deploy(cfg, console.log);
   } catch (error) {
     console.error(`\n${error.message}`);
-    process.exitCode = 1;
+    process.exitCode = error.live ? 3 : 1;
   }
 }

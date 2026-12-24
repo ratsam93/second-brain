@@ -1,0 +1,42 @@
+# Installs the second brain on a clean Windows PC with install.ps1, the way a stranger does, uses it, updates it and
+# takes it off again. .github/trial/install.py is the person at the keyboard, and Telegram.
+#
+# Real here: install.ps1, winget and the programs it gets, the guided setup, both jobs of Windows, the server on this
+# PC, the tools for video and speech, `python -m brain update` with all tests, and the removal.
+# Stand-ins: Telegram, and the person.
+# Not covered: a server at Cloudflare or on Linux and being a guest (server/test/setup.test.js tests their questions),
+# signing in to Claude and so the reading of notes, connecting Claude (MCP), keys of the free AIs, and starting
+# by itself after a new sign-in to Windows.
+name: Trial install
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: ["*.ps1", ".env.example", "brain/**", "server/**", ".github/trial/**", ".github/workflows/install.yml"]
+  schedule:
+    - cron: "23 5 * * 1" # every Monday, because winget and what it installs change too
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    if: ${{ !github.event.repository.private }} # a private copy has few free minutes at GitHub
+    name: Clean Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No setup-node or setup-python: what is missing or too old, install.ps1 has to get.
+      - run: python -u .github/trial/install.py
+      - name: The logs of the program
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-Content "$HOME/second-brain/data/server.log", "$HOME/trial notes/.brain/analyze.log" -Tail 100 -ErrorAction SilentlyContinue
+          Get-ScheduledTask "Second brain*" | Get-ScheduledTaskInfo
+          exit 0

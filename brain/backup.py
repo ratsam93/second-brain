@@ -26,8 +26,8 @@ from . import HIDDEN, files, notes
 
 log = logging.getLogger("brain")
 FORMAT = 2  # copies without this number come from before items could be "done"
-TABLES = ("items", "notes", "topics", "names", "mentions", "edges", "issues", "claims", "memory")
-NEW = {"claims", "memory"}  # not on every server or in every copy yet
+TABLES = ("items", "notes", "topics", "names", "mentions", "edges", "issues", "claims", "memory", "reminders")
+NEW = {"claims", "memory", "reminders"}  # not on every server or in every copy yet
 MAGIC = b"SECONDBRAIN1"
 HEADER = len(MAGIC) + 1 + 64 + 1 + 64 + 1
 ROUNDS = 600_000
@@ -81,7 +81,8 @@ def server_copy(server, vault, state=None):
     older = sorted(folder.glob("server-*.json"))
     if not _emptied(server, data["notes"], state or {}) and older:
         before = json.loads(older[-1].read_text(encoding="utf-8"))
-        for table in TABLES:
+        # Old reminders are deleted by age, so fewer of them is nothing strange.
+        for table in (t for t in TABLES if t != "reminders"):
             was, now = len(before.get(table, [])), len(data[table])
             if now < was / 2 and was - now > 20:
                 # Kept under another name, so it neither replaces nor pushes out a good copy.

@@ -797,7 +797,7 @@ class BackupTest(Case):
                 for t in backup.TABLES}
         copy = self.folder / "server.json"
         copy.write_text(json.dumps(rows), encoding="utf-8")
-        self.assertEqual(backup.restore_server(self.server, copy), 258)
+        self.assertEqual(backup.restore_server(self.server, copy), 259)
         self.assertEqual(self.server.tables, rows)
         with self.assertRaisesRegex(backup.BackupError, "not empty"):
             backup.restore_server(self.server, copy)

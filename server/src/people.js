@@ -141,6 +141,7 @@ export const TABLES = {
   items: [OWN, "id message_id kind typed url file_id file_name mime size file_key album private status issue raw created_at "
     + "updated_at as_note quick about question question_message asked_in receipt_message question_status keep file_gone"],
   memory: [OWN, "id kind text status replaced_by message_id shown_message item_id day created_at updated_at"],
+  reminders: [OWN, "id message_id said text due repeat status guessed about try_at tries shown_message messages private moved_by asked_at created_at updated_at"],
   commands: [OWN, "id kind path text sent created_at status result message_id"],
   cards: [OWN, "message_id pos path items mark sent_at"],
   asked: [OWN, "id item_id message_id question answer notes found filter wrong created_at"],

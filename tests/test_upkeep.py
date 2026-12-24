@@ -333,15 +333,18 @@ class UpdateTest(unittest.TestCase):
         self.compose = Path(tmp.name, update.COMPOSE)
         self.compose.parent.mkdir(parents=True)
         self.compose.write_text("image: cloudflare/cloudflared:2026.1.0\ncpus: 0.5\n", encoding="utf-8")
+        Path(tmp.name, ".git").mkdir()
         self.results, self.ran = {}, []
 
         def run(command, **_):
-            self.ran.append(" ".join(command[:2]))
+            if command[1] not in ("rev-parse", "update-ref"):  # only its own marks
+                self.ran.append(" ".join(command[:2]))
             return subprocess.CompletedProcess(command, *self.results.get(command[0], (0, "")))
         reply = mock.MagicMock()
         reply.__enter__.return_value = io.BytesIO(b'{"tag_name": "2026.12.2"}')
         for patch in (mock.patch.object(tools, "PROJECT", Path(tmp.name)), mock.patch("subprocess.run", run),
                       mock.patch.object(tools, "FOLDER", Path(tmp.name, "none")), mock.patch("builtins.print"),
+                      mock.patch.object(update, "_program", return_value=""),  # tests/test_newest.py has it
                       mock.patch("urllib.request.urlopen", lambda *_, **__: reply)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -350,7 +353,7 @@ class UpdateTest(unittest.TestCase):
         self.results["winget"] = (update.NOTHING_NEWER, "")
         update.run()
         self.assertEqual(self.compose.read_text(encoding="utf-8"), "image: cloudflare/cloudflared:2026.12.2\ncpus: 0.5\n")
-        self.assertEqual(self.ran, ["git status", "winget upgrade", "git commit", "node server/deploy.mjs"])
+        self.assertEqual(self.ran, ["git status", "winget upgrade", "git -c", "node server/deploy.mjs"])
 
     def test_a_guest_only_updates_this_pc(self):
         self.results["git"] = (0, " M brain/ai.py\n")
@@ -366,7 +369,7 @@ class UpdateTest(unittest.TestCase):
 
     def test_a_failed_deploy_is_said(self):
         self.results["node"] = (1, "")
-        with self.assertRaisesRegex(SystemExit, "servers are not"):
+        with self.assertRaisesRegex(SystemExit, "did not finish"):
             update.run()
 
 
@@ -382,7 +385,7 @@ class GuestTest(Case):
             return b'{"rows": []}'
         self.asked = []
         for patch in (mock.patch("brain.collect.Server.request", answer), mock.patch("builtins.print"),
-                      mock.patch.dict("os.environ", {"SERVER_URL": "http://localhost", "SERVER_KEY": "k", "VPS_URL": "",
+                      mock.patch.dict("os.environ", {"SERVER_URL": "http://localhost", "SERVER_KEY": "k", "VPS_URL": "", "SERVER_KIND": "", "DATABASE_ID": "",
                                                      "VAULT_DIR": str(self.vault)})):
             patch.start()
             self.addCleanup(patch.stop)
@@ -426,12 +429,25 @@ class GuestTest(Case):
 
 
 class CommandsTest(Case):
+    def test_fewer_old_reminders_do_not_stop_the_backup(self):
+        def copy(day, table, count):
+            sizes = {"notes": 30, table: count}
+            with mock.patch.object(backup, "date") as today, mock.patch.object(
+                    backup, "table_rows", lambda _, t: [{"id": n} for n in range(sizes.get(t, 0))]):
+                today.today.return_value = day
+                return backup.server_copy(mock.Mock(), self.vault / table)
+        for table in ("reminders", "items"):
+            copy("2026-12-01", table, 30)
+        copy("2026-12-02", "reminders", 5)
+        with self.assertRaises(backup.BackupError):
+            copy("2026-12-02", "items", 5)
+
     def test_a_backup_works_with_the_server_of_the_version_before(self):
         rows = {"items": [{"id": n} for n in range(5)], "notes": [{"id": 1}]}
 
         def old(path):
             asked = {k: v[0] for k, v in urllib.parse.parse_qs(path.split("?")[1]).items()}
-            if asked["table"] in ("claims", "memory"):
+            if asked["table"] in ("claims", "memory", "reminders"):
                 raise urllib.error.HTTPError(path, 404, "", {}, None)
             start = int(asked.get("offset", 0))
             return {"rows": rows.get(asked["table"], [])[start:start + 2]}

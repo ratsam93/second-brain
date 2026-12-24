@@ -45,7 +45,18 @@ class ServeTest(unittest.TestCase):
         waited = []
         code = self.run_it(f"p = r'{self.starts}'\nopen(p, 'a').write('x')\nraise SystemExit(3 if len(open(p).read()) > 3 else 1)",
                            pause=lambda s: s != 2 and waited.append(s))
-        self.assertEqual((code, self.starts.read_text(), waited), (serve.TAKEN, "x" * 8, [10, 20, 40, 10, 10, 10, 10]))
+        self.assertEqual((code, self.starts.read_text(), waited), (serve.TAKEN, "x" * 8, [5] * 14 + [10] * 4))
+
+    def test_a_repaired_version_does_not_wait(self):
+        waited = []
+
+        def pause(seconds):
+            if seconds == 5:
+                waited.append(5)
+                if len(waited) == 7:
+                    (self.folder / "version").write_text("repaired", encoding="utf-8")
+        code = self.run_it(f"import os\nraise SystemExit(2 if os.path.exists(r'{self.folder / 'version'}') else 1)", pause=pause)
+        self.assertEqual((code, len(waited)), (serve.WRONG, 7))
 
     def test_a_changed_setting_starts_it_anew(self):
         def pause(_):

@@ -38,13 +38,13 @@ console.log = () => {};
 /* What each person has */
 
 // The numbers of no two tables meet, so an id of somebody else is never also one of your own.
-const FIRST = { items: 1000, issues: 2000, asked: 3000, commands: 4000, notes: 5000, topics: 6000, edges: 7000, memory: 8000 };
+const FIRST = { items: 1000, issues: 2000, asked: 3000, commands: 4000, notes: 5000, topics: 6000, edges: 7000, memory: 8000, reminders: 9000 };
 // Tables without a column user_id: how the rows of one person are found. "": they belong to nobody.
 const NOTES = "SELECT id FROM notes WHERE user_id = ?";
 const OWNED = { mentions: `note_id IN (${NOTES})`, claims: `note_id IN (${NOTES})`, notes_fts: `rowid IN (${NOTES})`,
   gone_files: "", invites: "", migrations: "", sqlite_sequence: "", state: "" };
 
-const CARD = 500, DIGEST = 501, OWN_CARD = 700, ANSWER = 600, QUESTION = 800, RULE = 810; // numbers of messages in the chat
+const CARD = 500, DIGEST = 501, OWN_CARD = 700, ANSWER = 600, QUESTION = 800, RULE = 810, REMINDER = 820; // numbers of messages in the chat
 const ago = (minutes) => new Date(NOW - minutes * 60_000).toISOString();
 const markOf = (said) => createHash("sha256").update(said).digest("hex"); // as cards.js marks what a card says
 const sql = (db, text, ...values) => db.sqlite.prepare(text).all(...values).map((row) => ({ ...row }));
@@ -114,6 +114,11 @@ async function fill(env, who, more, theirs) {
   learnt("file cafes under food", { message_id: 95, shown_message: RULE });
   learnt("an older rule", { status: "gone", replaced_by: sql(db, "SELECT MAX(id) AS id FROM memory")[0].id });
   learnt("I am vegetarian", { kind: "about" });
+  const remind = (text, more) => add("reminders", { user_id: user, text: `${text} ${mark}`, due: EARLIER, try_at: EARLIER, created_at: ago(2), asked_at: EARLIER, updated_at: EARLIER, ...more });
+  remind("pay rent", { message_id: 96, said: "remind me to pay rent", shown_message: REMINDER, messages: ` ${REMINDER} ` });
+  remind("water the plants", { repeat: '{"days":[0,1,2,3,4,5,6],"clock":"09:00"}', due: ago(-60 * 24), try_at: ago(-60 * 24) });
+  remind("over", { status: "sent", messages: ` ${REMINDER + 1} ` });
+  if (theirs) remind("when?", { guessed: 1, due: ago(-60 * 24), try_at: ago(-60 * 24), created_at: ago(1) });
   const filter = { list: "", name: "", type: "place", city: "", diet: "", from: "", to: "", words: theirs ? ["lenses"] : [] };
   add("asked", { user_id: user, item_id: ids[5], message_id: ANSWER, question: "all places", answer: `the answer for ${mark}`,
     notes: '["Places/a.md"]', found: '["Places/a.md"]', filter: JSON.stringify(filter), wrong: 0, created_at: new Date(NOW - 60_000).toISOString() });
@@ -377,6 +382,13 @@ const PLACES = { // the other addresses of the server
     await w.say(`remember that I like tea ${w.me.mark}`);
     await w.say({ text: "forget", reply_to_message: { message_id: RULE } });
     await w.say("forget that rule");
+    await w.say("tomorrow at 6"); // the answer to a "when?" that only the others were asked
+    await w.say(`remind me to call Raj tomorrow at 5 ${w.me.mark}`);
+    await w.say(`remind me to call Raj ${w.me.mark}`);
+    await w.say("Friday at 7");
+    await w.say({ text: "in 2 hours", reply_to_message: { message_id: REMINDER } });
+    await w.say({ text: "done", reply_to_message: { message_id: REMINDER + 1 } });
+    await w.say({ message_id: 96, text: "remind me to pay rent on Monday" }, "edited_message");
     await w.say({ message_id: 95, text: "always file cafes under drinks" }, "edited_message");
     for (let i = 0; i < PEOPLE.length; i++) {
       for (const text of ["it is veg", "forget", "is it open?"]) await w.say({ text, reply_to_message: { message_id: OWN_CARD + i } });
@@ -396,6 +408,7 @@ const COMMANDS = {
   "/help": (w) => w.say("/help"),
   "/review": (w) => w.say("/review"),
   "/memory": (w) => w.say("/memory"),
+  "/reminders": (w) => w.say("/reminders"),
   "/connect": (w) => w.say("/connect"),
   "/claude": (w) => w.say("/claude"),
   "/export": (w) => w.say("/export"),
@@ -410,6 +423,7 @@ const BUTTONS = {
   "card:sure": () => "card:sure", "card:keep": () => "card:keep",
   "memory:undo": (id) => `memory:undo:${id}`, "memory:back": (id) => `memory:back:${id}`, "memory:forget": (id) => `memory:forget:${id}`,
   "question:answer": (id) => `question:answer:${id}`, "question:skip": (id) => `question:skip:${id}`, split: (id) => `split:${id}`,
+  remind: (id) => `remind:tomorrow:${id}`,
 };
 const APP = {
   start: (w) => w.app("start"),
@@ -449,15 +463,15 @@ const TOOLS = {
   },
   open_issues: (w) => w.mcp("open_issues"),
 };
-const JOBS = Object.fromEntries(["17 * * * *", "30 4 * * SUN"].map((cron) => [cron, async (w) => {
+const JOBS = Object.fromEntries(["17 * * * *", "30 4 * * SUN", "* * * * *"].map((cron) => [cron, async (w) => {
   await worker.scheduled({ cron }, w.env, { waitUntil: () => {} });
 }]));
 
 const wrap = (kind, table) => Object.entries(table).map(([name, run]) => ({ name: `${kind} ${name}`, run }));
 const STEPS = [...wrap("route", ROUTES), ...wrap("address", PLACES), ...wrap("command", COMMANDS), ...wrap("app call", APP), ...wrap("tool", TOOLS),
   ...Object.entries(BUTTONS).map(([verb, data]) => ({ name: `button ${verb}`, run: async (w, theirs) => {
-    const { issues, items, asked, memory } = theirs.mine;
-    for (const id of [...issues, ...items, ...asked, ...memory]) await w.press(data(id), { message_id: verb === "card:restore" ? DIGEST : CARD, chat: { id: w.me.id } });
+    const { issues, items, asked, memory, reminders } = theirs.mine;
+    for (const id of [...issues, ...items, ...asked, ...memory, ...reminders]) await w.press(data(id), { message_id: verb === "card:restore" ? DIGEST : CARD, chat: { id: w.me.id } });
   } }))];
 
 // Every button that was shown is pressed too, and those that this shows. It finds buttons with names not known here.
@@ -491,9 +505,9 @@ function keptApart(w, others, step) {
 function theirsOf(w, others) {
   const ids = (table, who) => sql(w.env.DB, `SELECT id FROM ${table} WHERE user_id = ? ORDER BY id`, String(who.id)).map((r) => r.id);
   const all = (table) => others.flatMap((p) => ids(table, p));
-  return { memory: all("memory"), items: all("items"), issues: all("issues"), asked: all("asked"), commands: all("commands"), paths: others.map(only),
+  return { reminders: all("reminders"), memory: all("memory"), items: all("items"), issues: all("issues"), asked: all("asked"), commands: all("commands"), paths: others.map(only),
     words: others.map((p) => p.word), people: others.map((p) => p.id), cards: PEOPLE.indexOf(others[0]),
-    mine: { items: ids("items", w.me), issues: ids("issues", w.me), asked: ids("asked", w.me), memory: ids("memory", w.me) } };
+    mine: { items: ids("items", w.me), issues: ids("issues", w.me), asked: ids("asked", w.me), memory: ids("memory", w.me), reminders: ids("reminders", w.me) } };
 }
 
 async function compare(me, { name, run }, { more } = {}) {
@@ -577,7 +591,7 @@ test("and a new one would be noticed", () => {
 
 // Where a person's own data has to appear. Otherwise "nothing of the others" would prove nothing.
 const SHOWS = ["route GET /pc/items", "route GET /pc/commands", "route GET /pc/graph", "route POST /pc/ask", "route GET /pc/asked",
-  "route GET /pc/backup", "route GET /pc/files", "route POST /pc/question", "route GET /pc/memory", "route POST /pc/memory", "command /memory", "route POST /pc/cards", "address /telegram", "command /review", "app call search", "app call list",
+  "route GET /pc/backup", "route GET /pc/files", "route POST /pc/question", "route GET /pc/memory", "route POST /pc/memory", "command /memory", "command /reminders", "route POST /pc/cards", "address /telegram", "command /review", "app call search", "app call list",
   "app call note", "app call issues", "tool search", "tool get_note", "tool list_with_history", "tool open_issues"];
 
 for (const me of [OWNER, ANNA]) {
@@ -611,8 +625,9 @@ for (const me of [OWNER, ANNA]) {
         continue;
       }
       // The owner may remove a person by their number, so these are only for guests.
-      for (const id of [...theirs.issues, ...theirs.items, ...theirs.asked, ...theirs.commands, ...theirs.memory, ...(me === OWNER ? [] : theirs.people)]) {
-        for (const data of [`${verb}:${id}`, `${verb}:${id}:0`, `${verb}:yes:${id}`, `${verb}:sure:${id}`]) await w.press(data);
+      for (const id of [...theirs.issues, ...theirs.items, ...theirs.asked, ...theirs.commands, ...theirs.memory, ...theirs.reminders, ...(me === OWNER ? [] : theirs.people)]) {
+        for (const data of [`${verb}:${id}`, `${verb}:${id}:0`, `${verb}:yes:${id}`, `${verb}:sure:${id}`,
+          ...(verb === "remind" ? ["done", "hour", "evening", "tomorrow", "cancel", "drop"].map((what) => `remind:${what}:${id}`) : [])]) await w.press(data);
       }
       if (Object.hasOwn(BUTTONS, verb)) assert.ok(!w.sent.some((c) => c.method === "sendMessage"), `${verb} has nothing to say about them`);
     }
@@ -637,7 +652,7 @@ test("the jobs do the same for each person, whatever the others have", later, as
     }
     assert.ok(results[0][0].length, `${cron}: ${me.name} hears from it`);
     // The numbers of rows differ here, and the messages with them.
-    const plain = (result) => JSON.parse(JSON.stringify(result).replace(/((?:keep|archive):)\d+/g, "$1"));
+    const plain = (result) => JSON.parse(JSON.stringify(result).replace(/((?:keep|archive|remind:[a-z]+):)\d+/g, "$1"));
     assert.deepEqual(plain(results[0]), plain(results[1]), `${cron}: ${me.name}`);
   }
 });

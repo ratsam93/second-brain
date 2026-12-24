@@ -21,6 +21,7 @@ import * as quick from "./quick.js";
 import * as memory from "./memory.js";
 import * as questions from "./questions.js";
 import * as joins from "./join.js";
+import * as reminders from "./reminders.js";
 import { markup, openAtTelegram, sendMessage, telegram, tellTelegram, whileTyping } from "./telegram.js";
 import { listAnswer, page } from "./lists.js";
 import { checkAlerts, checkGuests, lastRun, saveReport } from "./alerts.js";
@@ -58,9 +59,11 @@ async function status(env, user) {
   const notes = await graph.noteCounts(env.DB, user);
   const changes = (await cards.waitingCommands(env.DB, user)).length;
   const run = await lastRun(env.DB, user, zone(env)), asks = await questions.countOpen(env.DB, user);
+  const later = await reminders.count(env.DB, user);
   const text = `Waiting for your PC: ${n.waiting ?? 0}\nOn your PC, not finished: ${n.collected ?? 0}\nFinished: ${n.done ?? 0}\n`
     + (changes ? `Changes waiting for your PC: ${changes}\n` : "")
     + (asks ? `Waiting for your answer: ${asks} (send /review)\n` : "")
+    + (later ? `Reminders: ${later} (send /reminders)\n` : "")
     + `Notes read: ${notes.read}\nSaved, but could not be read: ${notes.failed}\n`
     + `Warnings: ${notes.warnings}\nWaiting for your decision: ${notes.decisions}${notes.decisions ? " (send /review)" : ""}\n`
     + `PC last seen: ${n.pc_at ? local(n.pc_at, zone(env)) : "never"}${run && `\n\n${run}`}`;
@@ -305,7 +308,7 @@ const showButtons = (env, message, rows) => message && tellTelegram(env, "editMe
 
 async function pressed(env, me, button) {
   const [action, id, offset] = String(button.data).split(":");
-  if (!["keep", "archive", "undo", "note", "card", "retry", "wrong", "more", "agree", "memory", "question", "split", me.owner ? "person" : "me"].includes(action)) return;
+  if (!["keep", "archive", "undo", "note", "card", "retry", "wrong", "more", "agree", "memory", "question", "split", "remind", me.owner ? "person" : "me"].includes(action)) return;
   if (env.STANDBY) return later(env, button);
   const user = me.id, now = new Date().toISOString();
   const show = (rows) => showButtons(env, button.message, rows);
@@ -329,6 +332,19 @@ async function pressed(env, me, button) {
     if (!gone) return;
     // The list of rules keeps its other buttons.
     return show(id === "forget" ? withoutButton(button) : []);
+  }
+  if (action === "remind") {
+    const number = Number(offset) || 0;
+    if (id === "drop") {
+      await tellTelegram(env, "answerCallbackQuery", { callback_query_id: button.id, text: await reminders.drop(env, user, number) });
+      return show(withoutButton(button));
+    }
+    const done = await reminders.pressed(env, user, id, number, button.message?.message_id, zone(env));
+    await tellTelegram(env, "answerCallbackQuery", { callback_query_id: button.id, text: done.said });
+    if (done.text && button.message) {
+      await tellTelegram(env, "editMessageText", { chat_id: user, message_id: button.message.message_id, text: done.text, ...markup(done.rows) });
+    } else if (done.rows) await show(done.rows);
+    return;
   }
   if (action === "retry") {
     const n = await cards.retryAll(env.DB, user, today(env), now);
@@ -445,6 +461,7 @@ const HELP = "Send me anything: links, photos, voice, videos, files or notes. "
   + "To ask, end with a question mark or start with show, find or which. "
   + "/status shows what is waiting and /review what needs a decision.\n\n"
   + "Say 'remember that ...' or 'always ...' to teach me a rule. /memory shows them all.\n"
+  + "Say 'remind me to call Raj on Friday at 5' and I write to you then. /reminders shows what is waiting.\n"
   + "What you write right after a photo, file or link, or as a reply to it, is added to it.\n"
   + "Photos and recordings are deleted after 10 days, their notes stay. To keep one, reply: keep this photo.\n"
   + "Reply to a note I sent you with 'compare', 'research' or 'translate', and your PC does it.";
@@ -489,12 +506,14 @@ async function webhook(request, env, ctx) {
   if (command === "/review") return say(await review(env, user) + await questions.askAgain(env, user, zone(env)) ? "" : "Nothing needs a decision.");
   if (command === "/memory") return say(env.STANDBY ? "Cloudflare is down. Please try again later." : await memory.tellAll(env, user));
 
+  if (command === "/reminders") return say(env.STANDBY ? "Cloudflare is down. Please try again later." : await reminders.tellAll(env, user, zone(env)));
+
   if (!me.owner) {
     const saved = await store.isSaved(env.DB, user, message.message_id);
     if (update.message && saved) return new Response("ok");
     // Making private what is already here always works.
     const hides = !update.message && /^\s*private\b/i.test(message.text ?? message.caption ?? "")
-      && (saved || await cards.isCorrection(env.DB, user, message.message_id) || await memory.taught(env.DB, user, message.message_id));
+      && (saved || await usedBefore(env, user, message.message_id));
     if (!hides && !await people.spend(env.DB, user, "messages", 1, today(env))) return say(people.reached("messages", zone(env)));
   }
   // What you reply to something private is private too, and so nothing else is done with it.
@@ -508,9 +527,11 @@ async function webhook(request, env, ctx) {
   // Saved before Telegram is told "ok". If this throws, Telegram sends the message again.
   const item = { ...toItem(given), raw: JSON.stringify(message) };
   if (told?.question) item.kind = "question";
+  if (told?.reminder && item.kind === "question") item.kind = "text";
   // A button from your own server would point at the wrong item once Cloudflare is back. So there a
   // question has no button, and one without its mark stays a note.
-  if (env.STANDBY && item.kind === "question" && !/^\?|[?？]$/.test(item.typed)) item.kind = "text";
+  const later = Boolean(env.STANDBY) && reminders.isOne(message, words || (message.caption ?? ""), zone(env));
+  if (env.STANDBY && item.kind === "question" && (later || !/^\?|[?？]$/.test(item.typed))) item.kind = "text";
   // A recording that was an answer or a rule is not saved, so nothing else shows that Telegram sent it before.
   if (update.message && !env.STANDBY && item.kind === "voice" && await usedBefore(env, user, message.message_id)) return new Response("ok");
   const change = update.message ? null : await store.editItem(env.DB, user, item, now);
@@ -538,11 +559,12 @@ async function webhook(request, env, ctx) {
     if (kept) return say(kept);
   }
   if (change?.about) return say("Updated.");
+  if (later) return say("Saved. Cloudflare is down, so I set the reminder once it works again. If it is for soon, please set an alarm yourself.");
   return afterSaving({ env, ctx, me, message, item, id, told, words, when, until, say, edited: Boolean(change) });
 }
 
-const aboutPrivate = (env, user, message) => (env.STANDBY || !message.reply_to_message ? false
-  : store.isPrivateAt(env.DB, user, message.reply_to_message.message_id));
+const aboutPrivate = async (env, user, message) => (env.STANDBY || !message.reply_to_message ? false
+  : await store.isPrivateAt(env.DB, user, message.reply_to_message.message_id) || reminders.isPrivateAt(env.DB, user, message.reply_to_message.message_id));
 const asPrivate = (message) => (message.text === undefined ? { ...message, caption: `private ${message.caption ?? ""}` }
   : { ...message, text: `private ${message.text}` });
 
@@ -550,6 +572,8 @@ const asPrivate = (message) => (message.text === undefined ? { ...message, capti
 // are saved too, see replyToCard and memory.heed. Your own server does none of this, it only saves.
 async function used(env, me, message, words, when, edited) {
   if (env.STANDBY) return null;
+  const later = await reminders.heed(env, me, message, words || (message.caption?.trim() ?? ""), when, edited);
+  if (later !== null) return later;
   if (!edited) {
     return await questions.answer(env, me.id, message, words, when) ?? await replyToCard(env, me.id, message)
       ?? await memory.heed(env, me, message, words, when) ?? await joins.wanted(env, me.id, message, words, undefined, when);
@@ -558,7 +582,8 @@ async function used(env, me, message, words, when, edited) {
     ?? await memory.edited(env, me.id, message, words, when.now);
 }
 
-const usedBefore = async (env, user, message) => await cards.isCorrection(env.DB, user, message) || memory.taught(env.DB, user, message);
+const usedBefore = async (env, user, message) => await cards.isCorrection(env.DB, user, message)
+  || await memory.taught(env.DB, user, message) || reminders.known(env.DB, user, message);
 
 // Says it in a message of its own and keeps the number of that, so that a reply to it is understood. As an answer to
 // Telegram's call it would have no number.
@@ -661,8 +686,8 @@ async function listen({ env, ctx, me, message, item, id, when, until }) {
       // A recording as a reply to a card is saved as always, unless the card asked something or it says where to file it.
       const card = to && (await cards.cardsAt(env.DB, user, to)).length;
       const forCard = card && (isFiling(heard) || (cards.asked(message) && !isWish(heard) && !/[?？]\s*$/.test(heard)));
-      const told = card ? (forCard ? await replyToCard(env, user, { ...message, voice: undefined, text: heard }) : null) : await questions.answer(env, user, message, heard, when) ?? await memory.heed(env, me, message, heard, when)
-        ?? await joins.wanted(env, user, message, heard, id, when);
+      const told = await reminders.heed(env, me, { ...message, voice: undefined, text: heard }, heard, when) ?? (card ? (forCard ? await replyToCard(env, user, { ...message, voice: undefined, text: heard }) : null) : await questions.answer(env, user, message, heard, when) ?? await memory.heed(env, me, message, heard, when)
+        ?? await joins.wanted(env, user, message, heard, id, when));
       if (typeof told === "string") {
         await store.dropItem(env.DB, user, id);
         await store.deleteGoneFiles(env).catch(() => console.log("a file will be deleted later"));
@@ -685,7 +710,7 @@ async function listen({ env, ctx, me, message, item, id, when, until }) {
 // All that your own server needs. Its key opens nothing else, so whoever breaks into it cannot read your messages.
 function openToVps(env, route, url) {
   if (route === "POST /pc/ask") return Boolean(env.STANDBY);
-  if (route === "GET /pc/backup") return !["items", "memory"].includes(url.searchParams.get("table"));
+  if (route === "GET /pc/backup") return !["items", "memory", "reminders"].includes(url.searchParams.get("table"));
   return ["GET /pc/health", "POST /pc/think", "POST /pc/import"].includes(route);
 }
 
@@ -764,9 +789,16 @@ async function pc(request, env, path) {
   if (route === "POST /pc/import") {
     // What your own server saved while this one was down. A newer message replaces the older words.
     const now = new Date().toISOString();
-    for (const item of (await request.json()).items) {
-      const raw = JSON.parse(item.raw);
-      if (await aboutPrivate(env, user, raw)) Object.assign(item, { private: 1, kind: item.kind === "question" ? "text" : item.kind });
+    const { items } = await request.json(), set = await reminders.knownOf(env.DB, user, items.map((item) => item.message_id));
+    for (const item of items) {
+      const raw = JSON.parse(item.raw), hidden = await aboutPrivate(env, user, raw), given = hidden ? asPrivate(raw) : raw;
+      const words = (given.text ?? given.caption ?? "").trim();
+      const edit = Boolean(raw.edit_date);
+      const later = set.has(raw.message_id) || (reminders.isOne(raw, words, zone(env)) && (edit || !await store.isSaved(env.DB, user, raw.message_id)))
+        ? await reminders.heed(env, me, given, words, { zone: zone(env) }, edit) : null;
+      if (typeof later === "string" && later) await sendMessage(env, user, { text: later });
+      if (typeof later === "string") continue;
+      if (hidden) Object.assign(item, { private: 1, kind: item.kind === "question" ? "text" : item.kind });
       // It does not know the cards, so an answer to one was saved there like any message.
       const told = raw.reply_to_message && !item.private ? await replyToCard(env, user, raw) : null;
       const said = told?.saved ?? told;
@@ -888,6 +920,8 @@ export default {
   // Hourly: tell the owner what stopped, and copy files whose first copy failed.
   // Sunday morning in India: the weekly review.
   async scheduled(event, env) {
+    // Every minute: the reminders whose time has come.
+    if (event.cron === "* * * * *") return env.OWNER_ID && !env.STANDBY ? reminders.send(env, zone(env)) : undefined;
     if (event.cron === "30 4 * * SUN") {
       if (!env.OWNER_ID) return;
       await review(env, owner(env));
@@ -907,6 +941,7 @@ export default {
       await checkGuests(env, zone(env), (user, text) => sendMessage(env, user, { text }))
         .catch((error) => console.log(`checking for guests failed: ${error?.name}`));
       await store.dropSpoken(env.DB, new Date().toISOString()).catch(() => console.log("old spoken questions will be tried again"));
+      await reminders.tidy(env.DB, new Date().toISOString()).catch(() => console.log("old reminders will be tried again"));
       await people.tidy(env.DB, new Date().toISOString()).catch(() => console.log("tidying up will be tried again"));
     }
     if (!env.FILES) return;

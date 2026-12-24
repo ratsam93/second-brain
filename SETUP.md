@@ -47,6 +47,12 @@ Your notes are ordinary files in the folder `VAULT_DIR` in `.env`. Open it in Ob
 - **It remembers what you teach it:** "remember that I am vegetarian", "always put cafes under Places to eat". Answers can
   teach it too. Every rule comes with **Undo**. `/memory` lists them, and they stand in the page
   `What I know about you.md` in the vault, where you can change, add or remove lines.
+- **It reminds you**, also while your PC is off if the server is on Cloudflare or your own server. Write or say "remind me to
+  call Raj on Friday at 5", "remind me every Monday at 9 to water the plants" or "kal subah 9 baje yaad dilana". The bot says
+  back when it will write to you, so look at that time. The reminder has the buttons **Done**, **In 1 hour** and
+  **Tomorrow**, or reply "Friday at 6". Reply "remind me about this tomorrow" to a photo or a card to get back to it.
+  Without a time it asks for one. `/reminders` shows what is waiting, with a button to cancel each. It may come up to a
+  minute late.
 - **More than saving:** reply to a card or a photo with "compare these prices" or "find which of these hire in India".
   Claude looks it up on the web on your PC, sends you the result and adds it to the note: at most 3 in a run, 10 a day.
 
@@ -117,12 +123,20 @@ GitHub Models.
 
 ## Update
 
-- **New version of the program:** 1. `Disable-ScheduledTask "Second brain"`. 2. Get the new version: `git pull`.
-  3. `node server/deploy.mjs`. 4. `Enable-ScheduledTask "Second brain"`. Step 3 refuses code that is not
-  committed, runs all tests, backs up, updates the database, Cloudflare and your own server, and checks
-  that both run the same version. For a server at Cloudflare it needs `DATABASE_ID`, `VPS_URL` and `VPS_SSH` in `.env`. If it stops, it says what is live.
-- **Once a month:** `python -m brain update`. It renews ffmpeg, the video downloader, the speech reader
-  and what your own server is built on, then does step 3.
+Once a month, or when you want what is new, run this in the program's folder:
+
+```powershell
+python -m brain update
+```
+
+It gets the newest version of the program, renews ffmpeg, the video downloader, the speech reader and what your own server
+is built on, and brings your server up to date, wherever it is. Before anything goes live it runs all tests and makes a
+backup. The job that reads waits while it runs. If the new version is refused before it is live, the program goes back to
+the one before by itself. If it stops later, it says why, and you can run it again.
+
+- It never touches `.env` or your notes. If you changed the program yourself, it stops and leaves your changes as they are.
+- For a server at Cloudflare it needs `DATABASE_ID` in `.env`, and with a server of your own behind it `VPS_URL` and `VPS_SSH`.
+- Only the server, after a change or commit of your own: `node server/deploy.mjs`. It refuses code that is not committed.
 
 ## When something stops
 

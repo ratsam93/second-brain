@@ -608,5 +608,8 @@ test("a recording with something new is saved, also as a reply to a card", async
   const c = seeing({ hear: () => "Can you add a reminder to call Raj on Monday?" });
   await c.pc("POST cards", { cards: [{ path: "A.md", title: "A", why: "What for?" }] });
   await c.send({ ...voice(), reply_to_message: { message_id: c.lastNumber(), text: c.last().text } });
-  assert.deepEqual([(await c.commands()).length, c.item(1).kind], [0, "voice"]);
+  assert.deepEqual([(await c.commands()).length, c.sql("SELECT text FROM reminders"), c.sql("SELECT id FROM items")], [0, [{ text: "call Raj" }], []], "a reminder");
+  c.ai.hear = () => "Can you note that Raj owes me 500?";
+  await c.send({ ...voice(), reply_to_message: { message_id: c.sql("SELECT MIN(message_id) AS id FROM cards")[0].id } });
+  assert.deepEqual([(await c.commands()).length, c.sql("SELECT kind FROM items")], [0, [{ kind: "voice" }]]);
 });

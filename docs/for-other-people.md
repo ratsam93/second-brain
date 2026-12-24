@@ -16,7 +16,8 @@ answers are yours, and nobody else who uses the bot sees them. Commands are for 
    every AI. Saying it in a voice note is not enough, see [below](#who-can-see-what).
 3. Ask with a question mark. `/status` shows what is waiting, `/review` what needs a decision.
 
-After a photo you can write what it is for, and "remember that ..." teaches the bot a rule (`/memory` shows them). Once your
+After a photo you can write what it is for, and "remember that ..." teaches the bot a rule (`/memory` shows them).
+"Remind me to call Raj on Friday at 5" sets a reminder (`/reminders` shows them). Once your
 PC is connected, your Claude may ask you something it does not understand, and can look things up for you.
 
 **Photos and recordings are deleted 10 days after you sent them, once your PC has made their note.** The note keeps the text.
@@ -62,8 +63,8 @@ The short way: `install.ps1` in the program's folder does all of this with you, 
 **Backup:** once a day your notes become one encrypted file in `.brain\archives`, in the folder with your notes. It is
 only on this PC, so copy the newest one to another disk now and then. [SETUP.md](../SETUP.md) says how to get notes back.
 
-**Once a month:** `git pull`, then `python -m brain update`. It renews the helper programs on your PC and leaves the
-server alone.
+**Once a month:** `python -m brain update`. It gets the newest version of the program, renews the helper programs on your
+PC and leaves the server alone.
 
 **A new PC, or the key got out:** send `/connect` again. The old key stops at once.
 

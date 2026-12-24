@@ -413,6 +413,7 @@ class WholeWayTest(WholeWayCase):
         self.send(2, date=NIGHT, photo=[{"file_id": "p"}], caption="private: card")
         self.send(3, date=NIGHT, text="which shops")
         self.send(5, date=NIGHT, text="remember that I like round glasses")
+        self.send(6, date=NIGHT, text="remind me to call Raj on Friday at 5")
         key = "a long test key 0123456789"
         line = self.run_once(Claude("Lens shop", {
             "topics": [{"name": "Spectacles", "names": ["chasma", "चश्मा"]}],

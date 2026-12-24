@@ -559,7 +559,7 @@ export const noteCounts = (db, user) => db.prepare(
      (SELECT COUNT(*) ${OPEN.replace("?", "?1")} AND i.ask = 0 AND n.type <> 'unread') AS warnings,
      (SELECT COUNT(*) ${OPEN.replace("?", "?1")} AND i.ask = 1) AS decisions`).bind(user).first();
 
-const TABLES = ["items", "notes", "topics", "names", "mentions", "edges", "issues", "claims", "memory"];
+const TABLES = ["items", "notes", "topics", "names", "mentions", "edges", "issues", "claims", "memory", "reminders"];
 const PAGE = 500;
 
 // `after`: what the last page gave as "next". Skipping rows by `offset` reads all of them again each time,

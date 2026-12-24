@@ -2,7 +2,7 @@
   "name": "second-brain",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
-  "triggers": { "crons": ["17 * * * *", "30 4 * * SUN"] },
+  "triggers": { "crons": ["17 * * * *", "30 4 * * SUN", "* * * * *"] },
   // OWNER_ID, your numeric Telegram ID, is a secret so that it stays out of the repository.
   // This file is for everybody. What is only yours stands in the main folder's .env: DATABASE_ID, VPS_URL (your
   // own server, which words the answers) and TIMEZONE. So change the server only with node server/wrangler.mjs

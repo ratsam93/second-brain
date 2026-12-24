@@ -1,0 +1,25 @@
+name: An idea
+description: Something that the second brain should do, or do better
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everybody can read this.** Do not paste keys, private notes or pictures of your chat. Make up an example instead.
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do, and what is in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: What you would send or press, and what should come back.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Help
+      options:
+        - label: I would like to try to make this myself.

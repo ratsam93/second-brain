@@ -1,0 +1,59 @@
+# Runs all tests on clean computers, for every push and pull request. They need no key, no account and no network.
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  server:
+    if: ${{ !github.event.repository.private }} # a private copy has few free minutes at GitHub
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    name: Server on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # No npm ci: the tests need Node.js and nothing else.
+      - run: npm test --prefix server
+
+  # In four parts at the same time. Each takes every fourth file, so a new one is in by itself.
+  # The one test that needs ffmpeg is left out here. install.yml runs it.
+  pc:
+    if: ${{ !github.event.repository.private }} # a private copy has few free minutes at GitHub
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    name: PC, part ${{ matrix.part }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # Many of them run against the real server code.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - shell: bash
+        run: |
+          files=$(ls tests/test_*.py | awk 'NR % 4 == ${{ matrix.part }}' | sed 's#/#.#; s#\.py$##')
+          echo "$files"
+          python -m unittest $files
