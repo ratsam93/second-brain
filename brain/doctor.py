@@ -12,7 +12,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from . import HIDDEN, backup, notes, tools
+from . import HIDDEN, backup, notes, serve, tools
 from .collect import Server
 
 # SERVER_KIND in .env: cloudflare (also if empty), pc, own or guest.
@@ -46,6 +46,8 @@ def settings(cfg):
 def programs(cfg):
     yield sys.version_info >= (3, 12), "Python", "Install Python 3.13 or newer."
     yield bool(shutil.which("ffmpeg")), "ffmpeg, for videos", "Run: winget install --id Gyan.FFmpeg -e"
+    if not cfg.get("guest") and cfg.get("SERVER_KIND") != "guest":
+        yield bool(serve._node()), "Node.js", "Install Node.js 24 or newer: winget install --id OpenJS.NodeJS.LTS -e"
     own = "Run: python -m brain tools. Then leave YT_DLP and SPEECH_PYTHON empty in .env."
     yield _run(tools.choose(cfg.get("YT_DLP"), "yt-dlp", "yt-dlp"), "--version") is not None, \
         "The video downloader", own

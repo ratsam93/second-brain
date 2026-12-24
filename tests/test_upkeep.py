@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from brain import ai as providers
-from brain import backup, connect, doctor, notes, tools, update
+from brain import backup, connect, doctor, notes, serve, tools, update
 from brain.__main__ import main
 from brain.collect import Server
 from tests.test_upgrades import AI, Case, FakeServer
@@ -234,6 +234,60 @@ class CallsTest(unittest.TestCase):
             providers.from_settings({"ANALYZE_PROVIDER": "gemini"})
 
 
+class DoctorNodeTest(unittest.TestCase):
+    def setUp(self):
+        for patch in (mock.patch.object(doctor, "_run", return_value=""),
+                      mock.patch.object(doctor.tools, "choose", return_value="program"),
+                      mock.patch.object(doctor.shutil, "which", return_value="program")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def checks(self, cfg):
+        return [check for check in doctor.programs(cfg) if check[1] == "Node.js"]
+
+    def test_an_owner_needs_node_for_the_server_or_updates(self):
+        for kind in ("", "pc", "own", "cloudflare"):
+            with self.subTest(kind=kind), mock.patch.object(serve, "_node", return_value=None) as node:
+                checks = self.checks({"SERVER_KIND": kind})
+                self.assertEqual(len(checks), 1)
+                self.assertFalse(checks[0][0])
+                self.assertIn("winget install --id OpenJS.NodeJS.LTS -e", checks[0][2])
+                node.assert_called_once_with()
+
+    def test_a_guest_does_not_need_node(self):
+        for cfg in ({"guest": True}, {"SERVER_KIND": "guest"}):
+            with self.subTest(cfg=cfg), mock.patch.object(serve, "_node") as node:
+                self.assertEqual(self.checks(cfg), [])
+                node.assert_not_called()
+
+    def test_doctor_prints_the_node_advice_only_to_the_owner(self):
+        for guest in (False, True):
+            empty = lambda _: ()
+            with self.subTest(guest=guest), mock.patch.object(doctor, "_guest", return_value=guest), \
+                    mock.patch.multiple(doctor, settings=empty, claude=empty, servers=empty,
+                                        windows_job=empty, vault=empty, backups=empty), \
+                    mock.patch.object(serve, "_node", return_value=None), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(doctor.run({}), int(not guest))
+                self.assertEqual("LOOK    Node.js" in out.getvalue(), not guest)
+                self.assertEqual("All is well." in out.getvalue(), guest)
+
+    def test_node_search_passes_over_an_old_version(self):
+        import os
+        for candidates, expected in (({"old": "v23.9.0"}, False),
+                                     ({"old": "v23.9.0", "new": "v24.0.0"}, True),
+                                     ({}, False)):
+            with self.subTest(candidates=candidates):
+                with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(candidates)}), \
+                        mock.patch.object(serve.shutil, "which",
+                                          side_effect=lambda name, path=None: path if path in candidates else None), \
+                        mock.patch.object(serve.subprocess, "run",
+                                          side_effect=lambda command, **_: subprocess.CompletedProcess(
+                                              command, 0, candidates[command[0]])):
+                    checks = self.checks({"SERVER_KIND": "pc"})
+                self.assertEqual(len(checks), 1)
+                self.assertEqual(checks[0][0], expected)
+
+
 class DoctorTest(Case):
     def setUp(self):
         super().setUp()
@@ -248,6 +302,7 @@ class DoctorTest(Case):
                       mock.patch.object(doctor, "_version", lambda url: self.versions(url)),
                       mock.patch.object(doctor.Server, "json", lambda _, path, body=None: self.graph(path)),
                       mock.patch.object(doctor.shutil, "which", lambda name: name),
+                      mock.patch.object(serve, "_node", return_value="node"),
                       mock.patch.object(doctor.tools, "choose", lambda *_: "x"),
                       mock.patch.object(doctor.backup, "_openssl", lambda: "openssl"),
                       mock.patch.object(doctor.os, "name", "nt")):
@@ -283,6 +338,7 @@ class DoctorTest(Case):
         said = self.look()
         self.assertEqual((self.code, said.count("LOOK")), (0, 0), said)
         self.assertNotIn("Your own server", said)
+        self.assertNotIn("Node.js", said)
 
     def test_each_problem_says_what_to_do(self):
         refused = lambda code: mock.Mock(side_effect=urllib.error.HTTPError("", code, "", {}, None))

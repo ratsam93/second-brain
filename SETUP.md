@@ -146,6 +146,7 @@ shows the last run.
 | What you notice | What to do |
 | --- | --- |
 | Anything unclear | `python -m brain doctor` |
+| "Node.js" needs you (bot owners only) | Install Node.js 24 or newer: `winget install --id OpenJS.NodeJS.LTS -e` |
 | "Claude is signed out" | Run `claude` and sign in |
 | "Claude's usage limit is used up" | Nothing. It goes on when the limit resets |
 | Nothing is read | Switch the PC on and sign in to Windows. Then the doctor |
