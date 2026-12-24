@@ -48,3 +48,7 @@ after the other: run `node server/setup.mjs` and choose "Add free AIs". What eac
 
 To take it off a PC again: `powershell -ExecutionPolicy Bypass -File evening.ps1 -Remove`, the same with `-Server` if the
 server is on it, and delete the program's folder. Your notes stay.
+
+## Licence
+
+[MIT](LICENSE): use it, change it and share it, as long as the copyright notice stays with it.
