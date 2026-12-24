@@ -1,0 +1,6 @@
+node_modules/
+wrangler.local.jsonc
+.wrangler/
+.dev.vars
+# made by deploy.mjs
+/version

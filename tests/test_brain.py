@@ -1,0 +1,304 @@
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import json
+from unittest import mock
+
+from brain import ai as providers
+from brain import notes, sources, video
+from brain.bot import Brain
+
+
+def place(title, city, diet, serves=()):
+    return {"type": "place", "title": title, "city": city, "diet": diet, "serves": list(serves)}
+
+
+class FakeAI:
+    times = ()
+
+    def __init__(self, result=None, fail=False):
+        self.result, self.fail, self.sent, self.status = result, fail, [], "unused"
+
+    def read(self, typed, material="", files=()):
+        self.sent.append(typed + material)
+        if self.fail:
+            raise TimeoutError
+        return self.result
+
+    def works(self):
+        return not self.fail
+
+
+def still(value, changed=0.0, other=255):
+    """A grey picture with some share of its pixels different."""
+    size = video.WIDE * video.HIGH
+    n = int(size * changed)
+    return bytes([other] * n + [value] * (size - n))
+
+
+class SourcesTest(unittest.TestCase):
+    def test_page_text_without_scripts(self):
+        title, about, body, _ = sources.read_page(
+            b"<title>T</title><meta name=description content='D &amp; E'><script>bad()</script>"
+            b"<nav>menu</nav><p>Hello <b>world</b></p>")
+        self.assertEqual((title, about, body), ("T", "D & E", "Hello world"))
+
+    def test_links_cannot_reach_the_home_network(self):
+        for url in ("http://127.0.0.1:8799/", "http://192.168.1.1/", "file:///c:/x", "http://[::1]/"):
+            with self.assertRaises(sources.Gone, msg=url):
+                sources.fetch(url)
+
+    def test_which_links_are_videos(self):
+        for url in ("https://www.instagram.com/reel/a/", "https://youtu.be/a",
+                    "https://www.youtube.com/watch?v=a"):
+            self.assertTrue(sources.VIDEO_LINK.match(url), url)
+        for url in ("https://www.instagram.com/p/a/", "https://www.youtube.com/@name",
+                    "https://evil.example/https://youtu.be/a"):
+            self.assertFalse(sources.VIDEO_LINK.match(url), url)
+
+
+def x_card(words):
+    return json.dumps({"url": "https://x.com/a/status/5", "author_name": "Asha",
+                       "html": f"<blockquote><p>{words}</p>&mdash; Asha</blockquote>"}).encode()
+
+
+class XTest(unittest.TestCase):
+    def read(self, words, full=("", []), download=RuntimeError, last=True):
+        def fetch(url):
+            return (b"pic", "image/jpeg", "") if "pbs.twimg" in url else (x_card(words), "", "")
+        tools = sources.Tools()
+        with mock.patch.object(sources, "fetch", fetch), mock.patch.object(tools, "full_post", return_value=full), \
+                mock.patch.object(sources.video, "download", side_effect=download):
+            return tools.from_link("https://x.com/a/status/5?s=46", last)
+
+    def test_links(self):
+        for url in ("https://x.com/a/status/5/photo/1", "https://twitter.com/a/status/5",
+                    "https://mobile.twitter.com/a_b/status/5?s=20", "https://x.com/i/web/status/5",
+                    "https://x.com/i/article/5"):
+            self.assertEqual(sources.X_POST.match(url)[1], "5", url)
+        for url in ("https://x.com/a", "https://netflix.com/a/status/5", "https://evil.example/https://x.com/a/status/5"):
+            self.assertIsNone(sources.X_POST.match(url), url)
+
+    def test_the_whole_post_and_its_pictures_are_read(self):
+        found = self.read("Ten rules: one\u2026 pic.twitter.com/z", ("Ten rules: " + "rule, " * 40, ["https://pbs.twimg.com/media/q"]))
+        self.assertIn("rule, rule", found.text)
+        self.assertIn("by Asha", found.text)
+        self.assertEqual((len(found.files), found.issues), (1, []))
+
+    def test_a_cut_page_is_tried_again(self):
+        long = "Ten rules: " + "rule, " * 40
+        tries = [("Scan to get the app", []), (long, []), ("Ten", ["https://pbs.twimg.com/media/q"])]
+        tools = sources.Tools()
+        with mock.patch.object(tools, "full_post", side_effect=tries), \
+                mock.patch.object(sources.video, "download", side_effect=RuntimeError), \
+                mock.patch.object(sources, "fetch", lambda url: (b"pic", "image/jpeg", "")
+                                  if "pbs.twimg" in url else (x_card("Ten\u2026 pic.twitter.com/z"), "", "")):
+            found = tools.from_link("https://x.com/a/status/5")
+        self.assertIn(long.strip(), found.text)
+        self.assertEqual((len(found.files), found.issues), (1, []))
+
+    def test_what_is_missing_is_said(self):
+        issues = " ".join(self.read("My thread \U0001F447 one\u2026 pic.twitter.com/z", ("Scan to get the app", [])).issues)
+        for part in ("only the start", "looks like a thread", "picture or video"):
+            self.assertIn(part, issues)
+
+    def test_a_video_that_may_work_later_is_waited_for(self):
+        with self.assertRaises(sources.Later):
+            self.read("Look pic.twitter.com/z", last=False)
+        found = self.read("Look pic.twitter.com/z", download=video.NoVideo, last=False)
+        self.assertIn("picture or video", found.issues[0])
+
+    def test_a_thread_always_carries_a_warning(self):
+        found = self.read("1/ Ten rules", ("1/ Ten rules " * 20, []))
+        self.assertIn("may be missing", found.issues[0])
+
+    def test_a_hidden_post_asks_for_a_screenshot(self):
+        with mock.patch.object(sources, "fetch", side_effect=sources.Gone("dead link (404)")):
+            with self.assertRaisesRegex(sources.Gone, "send a screenshot"):
+                sources.Tools().from_link("https://x.com/a/status/5")
+
+
+class VideoTest(unittest.TestCase):
+    def test_repeats_are_dropped_and_the_filled_in_slide_is_kept(self):
+        a, b, b_full = still(0), still(0, .10), still(0, .115)
+        self.assertEqual(video.pick([a, a, a, b, b, b_full]), [2, 5])
+
+    def test_held_slides_beat_a_moving_person(self):
+        # Every movement changes far more of the picture than one slide to the next does.
+        moving = [still(0, .4 if i % 2 else .9) for i in range(20)]
+        slides = [still(60, .1 * n) for n in range(1, 9) for _ in range(4)]
+        kept = video.pick(moving + slides, limit=12)
+        self.assertEqual(len(kept), 12)
+        self.assertEqual({(i - 20) // 4 for i in kept if i >= 20}, set(range(8)))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_sheets_from_a_real_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "v.mp4")
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "color=red:s=90x160:d=2[a];color=white:s=90x160:d=2[b];"
+                            "[a][b]concat", str(path)], check=True)
+            made, seconds = video.sheets(path)
+        self.assertEqual((len(made), len(seconds)), (1, 2))
+        self.assertTrue(made[0].startswith(b"\xff\xd8"))
+
+    def test_only_links_are_downloaded(self):
+        with self.assertRaises(ValueError):
+            video.download("--exec=calc", ".")
+
+
+class BrainTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.vault = Path(tmp.name)
+
+    def brain(self, ai):
+        return Brain(mock.Mock(), ai, self.vault)
+
+    def seed(self):
+        for item in (place("Example Grill", "Bengaluru", "non-veg", ["chicken"]),
+                     place("Sample Thali", "Jaipur", "veg", ["thali"]),
+                     place("Demo Dhaba", "Jaipur", "non-veg", ["chicken"]),
+                     place("Test Cafe", "Jaipur", "unknown")):
+            notes.save_item(self.vault, item, source="https://example.com/x")
+
+    def test_properties_survive_obsidian_style_edits(self):
+        meta, body = notes.parse(
+            "---\ntitle: A long\n  title\ncity: \"[[Jaipur]]\"\nserves:\n- Thali\n- Dal\n"
+            "diet: veg\n---\nbody")
+        self.assertEqual(meta["title"], "A long title")
+        self.assertEqual(meta["serves"], ["Thali", "Dal"])
+        self.assertEqual((notes.city_name(meta["city"]), body), ("Jaipur", "body"))
+
+    def test_file_names_are_safe(self):
+        for bad in ("../../x", "a:b?*", "CON", "..."):
+            name = notes.safe_name(bad)
+            self.assertNotRegex(name, r'[/\\:?*]|^\.|^CON$')
+
+    def test_repeat_adds_to_the_same_note(self):
+        self.seed()
+        self.seed()
+        self.assertEqual(len(list(self.vault.glob("Places/*.md"))), 4)
+        self.assertIn("Seen again", (self.vault / "Places/Sample Thali (Jaipur).md").read_text())
+
+    def test_reel_notes_become_place_notes_once(self):
+        notes.write(self.vault / "reels/abc.md",
+                    "---\ntitle: Food reel\nurl: https://example.com/r\n---\nGrill in Jaipur")
+        brain = self.brain(FakeAI({"items": [place("Demo Dhaba", "Jaipur", "non-veg")]}))
+        self.assertEqual((brain.enrich(), brain.enrich()), (1, 0))
+
+    def test_watch_adds_the_screens_once_and_keeps_the_old_reading(self):
+        path = self.vault / "reels" / "A.md"
+        notes.write(path, "---\ntitle: A\nurl: https://example.com/a\n---\n\nOld words\n")
+        notes.write(self.vault / "reels" / "B.md",
+                    "---\nurl: https://example.com/b\nprivate: true\n---\n\nSecret\n")
+        ai = FakeAI()
+        ai.watch = lambda sheets, earlier: {"shown": ["Step 2"], "issues": ["Step 3 missing"]}
+        brain = self.brain(ai)
+        with mock.patch.object(video, "download"), \
+                mock.patch.object(video, "sheets", return_value=([b"x"], [0])) as made:
+            self.assertEqual(brain.watch(), (1, 0))
+            self.assertEqual(brain.watch(), (0, 0))
+        self.assertEqual(made.call_count, 1)
+        meta, body = notes.parse(path.read_text(encoding="utf-8"))
+        self.assertEqual(meta["url"], "https://example.com/a")
+        for words in ("- Step 2", "- Step 3 missing", "Old words"):
+            self.assertIn(words, body)
+
+    def test_a_failed_watch_leaves_the_note_for_next_time(self):
+        path = self.vault / "reels" / "A.md"
+        notes.write(path, "---\nurl: https://example.com/a\n---\n\nOld\n")
+        before, brain = path.read_text(encoding="utf-8"), self.brain(FakeAI())
+        with mock.patch.object(video, "download", side_effect=RuntimeError):
+            self.assertEqual(brain.watch(), (0, 1))
+        self.assertEqual(path.read_text(encoding="utf-8"), before)
+        self.assertNotIn("A.md", brain.state["watched"])
+
+    def waiting(self, name, **meta):
+        path = self.vault / "Inbox" / f"{name}.md"
+        notes.write(path, notes.render({"title": name, "status": "unread", **meta}, name))
+        return path
+
+    def test_a_picture_is_filed_with_its_city_in_one_spelling(self):
+        (self.vault / "a.jpg").write_bytes(b"a")
+        self.waiting("a", attachment="attachments/../a.jpg", mime="image/jpeg")
+        self.brain(FakeAI({"intent": "question", "items": [place("Example Grill", "blr", "both")]})).read_waiting()
+        note = (self.vault / "Places/Example Grill (Bangalore).md").read_text(encoding="utf-8")
+        self.assertIn("![[attachments/", note)
+        self.assertEqual(list(self.vault.glob("Inbox/*.md")), [])
+
+    def test_an_album_is_read_once_with_every_picture(self):
+        for name in ("a", "b"):
+            (self.vault / f"{name}.jpg").write_bytes(name.encode())
+            self.waiting(name, album="g", attachment=f"{name}.jpg", mime="image/jpeg")
+        ai = FakeAI({"items": [{"type": "learning", "title": "Both"}]})
+        seen, read = [], ai.read
+        ai.read = lambda typed, material, files: seen.append(files) or read(typed, material, files)
+        self.assertEqual(self.brain(ai).read_waiting(), (2, 2))
+        self.assertEqual(seen, [[(b"a", "image/jpeg"), (b"b", "image/jpeg")]])
+        text = (self.vault / "Learning" / "Both.md").read_text(encoding="utf-8")
+        self.assertTrue("![[a.jpg]]" in text and "![[b.jpg]]" in text)
+
+    def test_a_dead_link_is_filed_with_a_warning(self):
+        self.waiting("guide", url="https://a.example/x")
+        brain = self.brain(FakeAI({"items": [{"type": "note", "title": "Guide 1"}]}))
+        with mock.patch.object(brain.tools, "from_link", side_effect=sources.Gone("dead link (404)")):
+            self.assertEqual(brain.read_waiting(), (1, 1))
+        self.assertIn("dead link (404)", (self.vault / "Inbox" / "Guide 1.md").read_text("utf-8"))
+
+    def test_a_used_up_limit_stops_the_run_and_a_bad_item_does_not(self):
+        one, two = self.waiting("one"), self.waiting("two")
+        brain = self.brain(FakeAI(fail=True))
+        brain.read_waiting()
+        self.assertEqual(len(brain.ai.sent), 1)
+        self.assertNotIn("attempts", one.read_text("utf-8"))
+        brain.ai.works = lambda: True
+        with mock.patch.object(sources, "due", return_value=True):
+            for _ in range(3):
+                brain.read_waiting()
+        self.assertIn('status: "failed"', two.read_text("utf-8"))
+        self.assertEqual(brain.read_waiting(), (0, 0))
+
+
+class Stub:
+    def __init__(self, name, reply):
+        self.name, self.reply = name, reply
+
+    def complete(self, prompt, files=()):
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+class ProviderTest(unittest.TestCase):
+    def test_next_provider_takes_over(self):
+        ai = providers.AI([Stub("a", TimeoutError()), Stub("b", "not json"),
+                           Stub("c", 'Sure: ```{"ids": [1]}```')])
+        self.assertEqual(ai.complete("q", want=providers.parse_json), {"ids": [1]})
+
+    def run_claude(self, tools):
+        out = "\n".join(json.dumps(e) for e in (
+            {"type": "system", "subtype": "init", "tools": tools},
+            {"type": "result", "is_error": False, "result": "ok"}))
+        with mock.patch("shutil.which", return_value="claude"), \
+                mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "secret"}), \
+                mock.patch("subprocess.run") as run:
+            run.return_value.stdout = out
+            answer = providers.Claude().complete("p", [(b"x", "image/png")])
+        return answer, run.call_args
+
+    def test_claude_runs_without_tools_or_api_key(self):
+        answer, call = self.run_claude([])
+        command = call.args[0]
+        self.assertEqual((answer, command[command.index("--tools") + 1]), ("ok", ""))
+        self.assertNotIn("ANTHROPIC_API_KEY", call.kwargs["env"])
+        with self.assertRaises(RuntimeError):
+            self.run_claude(["Bash"])
+
+
+if __name__ == "__main__":
+    unittest.main()

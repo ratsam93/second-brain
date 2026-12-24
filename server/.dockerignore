@@ -1,0 +1,9 @@
+vault/
+.env
+.env.*
+.dev.vars
+node_modules
+test
+dev
+vps/tunnel
+.wrangler

@@ -1,0 +1,39 @@
+# The whole second brain on your own Linux server. `node server/setup.mjs` on your PC sets it up.
+name: second-brain
+services:
+  second-brain:
+    build: { context: .., dockerfile: home/Dockerfile }
+    container_name: second-brain
+    restart: unless-stopped
+    stop_grace_period: 30s # it sends the answer that it is wording
+    env_file: ../.env
+    environment: { SERVER_HOST: 0.0.0.0, SERVER_PORT: "8799" }
+    # Only this server itself reaches it here. The internet comes in through a web server with https.
+    ports: ["127.0.0.1:8799:8799"]
+    volumes: ["data:/data"]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 100
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8799/"]
+      interval: 60s
+    logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
+  # Gets the certificate for https by itself. Left out if this server has a web server already.
+  web:
+    image: caddy:2-alpine
+    container_name: second-brain-web
+    profiles: [web]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${ADDRESS:-localhost} --to second-brain:8799
+    ports: ["80:80", "443:443"]
+    volumes: ["web:/data"]
+    mem_limit: 128m
+    pids_limit: 100
+    security_opt: ["no-new-privileges:true"]
+    logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
+volumes:
+  data:
+  web:

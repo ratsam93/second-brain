@@ -1,0 +1,19 @@
+{
+  "name": "second-brain",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "triggers": { "crons": ["17 * * * *", "30 4 * * SUN"] },
+  // OWNER_ID, your numeric Telegram ID, is a secret so that it stays out of the repository.
+  // This file is for everybody. What is only yours stands in the main folder's .env: DATABASE_ID, VPS_URL (your
+  // own server, which words the answers) and TIMEZONE. So change the server only with node server/wrangler.mjs
+  // or node server/deploy.mjs. They write wrangler.local.jsonc from both, and git leaves that out.
+  "vars": { "CHAT_MODEL": "@cf/google/gemma-4-26b-a4b-it", "VPS_URL": "",
+            "TIMEZONE": "Asia/Kolkata" },
+  "ai": { "binding": "AI" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "second-brain", "database_id": "see DATABASE_ID in .env",
+      "migrations_dir": "migrations" }
+  ]
+  // Optional, keeps our own copy of every file:
+  // , "r2_buckets": [{ "binding": "FILES", "bucket_name": "second-brain" }]
+}

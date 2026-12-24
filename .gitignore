@@ -1,0 +1,6 @@
+.env
+vault/
+__pycache__/
+.tools/
+# the server on this PC: its database and log
+data/

@@ -1,0 +1,35 @@
+name: second-brain
+services:
+  second-brain:
+    build: { context: .., dockerfile: vps/Dockerfile }
+    container_name: second-brain
+    restart: unless-stopped
+    env_file: ../.env
+    volumes: ["data:/data"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 60s
+    logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
+  # Carries the public address here from Cloudflare. It connects outwards, so no port is opened and
+  # no other project's web server is involved.
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2
+    container_name: second-brain-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --config /etc/tunnel/config.yml run
+    volumes: ["./tunnel:/etc/tunnel:ro"]
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 100
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: { driver: json-file, options: { max-size: "5m", max-file: "2" } }
+volumes:
+  data:
