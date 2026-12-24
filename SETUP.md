@@ -189,7 +189,7 @@ If the smaller number is right, move the older `server-` files out of `.brain\ba
    ```powershell
    winget install --id Git.Git -e
    winget install --id Python.Python.3.13 -e
-   winget install --id OpenJS.NodeJS -e
+   winget install --id OpenJS.NodeJS.LTS -e
    winget install --id Gyan.FFmpeg -e
    winget install --id Anthropic.ClaudeCode -e
    winget install --id Obsidian.Obsidian -e
