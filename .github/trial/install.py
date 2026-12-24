@@ -185,7 +185,8 @@ def settings():
 def install():
     window = Window("Get-Content -Raw -Encoding UTF8 (Join-Path $env:SECOND_BRAIN_SOURCE 'install.ps1') | Invoke-Expression")
     first = r"Where should your server run"
-    if window.expect(r"Install them now with winget\?.*\[Y/n\]", first, seconds=180) != first:
+    # Windows puts the question after this list on the screen only, not into what can be read here.
+    if window.expect("These programs are missing or too old:", first, seconds=180) != first:
         window.type("y")
         window.expect(first, seconds=1500)
     window.answer(r"\n> ", "2")
