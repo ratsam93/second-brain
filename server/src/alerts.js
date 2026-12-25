@@ -3,9 +3,10 @@
 import { local } from "./message.js";
 
 const HOUR = 3600_000, DAY = 24 * HOUR;
-const CLAUDE = { ok: "Claude works", logged_out: "Claude is signed out", limit: "Claude's limit is used up",
+const CLAUDE = { ok: "Claude works", logged_out: "Claude is signed out",
+                 no_plan: "Claude does not accept the plan of the account on your PC", limit: "Claude's limit is used up",
                  error: "Claude gave an error", unused: "Claude was not needed" };
-const bad = (claude) => claude === "logged_out" || claude === "limit";
+const bad = (claude) => ["logged_out", "no_plan", "limit"].includes(claude);
 
 const count = (value) => Math.max(0, Math.trunc(Number(value)) || 0);
 const strings = (value, most) => (Array.isArray(value) ? value : []).slice(0, most).map((v) => String(v).slice(0, 100));
@@ -22,8 +23,8 @@ export async function saveReport(db, user, given, now) {
   };
   const last = await db.prepare("SELECT claude, bad_since, backup_at FROM reports WHERE user_id = ?")
     .bind(user).first();
-  // A run that did not need Claude does not show that it is signed in again.
-  const claude = report.claude === "unused" && last?.claude === "logged_out" ? last.claude : report.claude;
+  // A run that did not need Claude does not show that it works again.
+  const claude = report.claude === "unused" && ["logged_out", "no_plan"].includes(last?.claude) ? last.claude : report.claude;
   const since = bad(claude) ? last?.bad_since || now : "";
   await db.prepare("INSERT OR REPLACE INTO reports (user_id, at, data, claude, bad_since, backup_at) VALUES (?, ?, ?, ?, ?, ?)")
     .bind(user, now, JSON.stringify(report), claude, since, time(given.backup_at) || last?.backup_at || "").run();
@@ -69,6 +70,9 @@ function problems({ items, seen, report, stamp }, hook, vpsUrl, now, zone) {
   if (bad(report?.claude) && Date.parse(report.at) - Date.parse(report.bad_since) > 6 * HOUR) {
     found.claude = (report.claude === "logged_out"
       ? "Claude is signed out on your PC, so nothing is being read. Please open Claude Code there and sign in."
+      : report.claude === "no_plan"
+      ? "Claude does not accept the plan of the account on your PC, so nothing is being read. Usually the plan has ended "
+        + "or a payment is due: https://claude.ai/settings/billing. To use another account, run on your PC: claude auth login."
       : "Claude's usage limit is used up, so nothing is being read. It continues by itself once the limit resets.")
       + ` First noticed: ${local(report.bad_since, zone)}.`;
   }

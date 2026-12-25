@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import HIDDEN, backup, notes, tools
+from .ai import DOWN
 from .collect import Server
 
 # SERVER_KIND in .env: cloudflare (also if empty), pc, own or guest.
@@ -193,9 +194,12 @@ def vault(cfg):
     yield time.time() - file.stat().st_mtime < 86400, "The last run was within a day", (
         "Run: python -m brain analyze. If it fails, the reason is at the end of .brain\\analyze.log in your notes' folder.")
     state = json.loads(file.read_text(encoding="utf-8"))
-    if state.get("claude") in ("logged_out", "limit", "error"):
+    if state.get("claude") in DOWN:
         yield False, "Claude in the last run", {
             "logged_out": "It was signed out. Run `claude` and sign in.",
+            "no_plan": "It is signed in, but Claude does not accept the plan of that account. Usually the plan has ended "
+                       "or a payment is due: look at https://claude.ai/settings/billing. If you have another account "
+                       "with a plan, run `claude auth login` and sign in with that one.",
             "limit": "Its limit was used up. It goes on by itself once the limit resets.",
             "error": "It did not answer. If this stays so for a day, run `claude` and see what it says."}[state["claude"]]
     failed = sum(n.get("status") == "failed" for n in notes.load(folder))

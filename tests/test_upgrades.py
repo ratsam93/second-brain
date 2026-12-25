@@ -245,6 +245,12 @@ class StepsTest(Case):
         self.assertIn("logged out", line)
         self.assertEqual(self.server.bodies("message"), [])
         self.assertEqual(self.server.bodies("report")[0]["claude"], "logged_out")
+        with mock.patch.object(ai, "read", side_effect=providers.ClaudeError("x", "no_plan")):
+            ai.status = "no_plan"
+            line = self.run_once(ai)
+        self.assertIn("does not accept the plan", line)
+        self.assertNotIn("logged out", line)
+        self.assertEqual(self.server.bodies("report")[-1]["claude"], "no_plan")
         self.assertEqual(len(self.names("Inbox")), 2)
         self.assertNotIn("attempts", self.note("Inbox/2026-12-20-server-1.md")[0])
         # The next run asks one short question before it fetches anything.
@@ -310,7 +316,11 @@ class ClaudeTest(unittest.TestCase):
             return {"type": "result", "is_error": True, "result": text}
         ai = self.fail_with({"type": "assistant", "error": "authentication_failed"}, result("x"))
         self.assertEqual((ai.status, ai.works()), ("logged_out", False))
-        for text, kind in (("Not logged in \u00b7 Please run /login", "logged_out"),
+        ended = ("Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is "
+                 "past due \u00b7 Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)")
+        ai = self.fail_with({"type": "assistant", "error": "oauth_org_not_allowed"}, result(ended))
+        self.assertEqual((ai.status, ai.works()), ("no_plan", False))
+        for text, kind in ((ended, "no_plan"), ("Not logged in \u00b7 Please run /login", "logged_out"),
                            ("You've hit your session limit \u00b7 resets 3pm", "limit"),
                            ("Claude AI usage limit reached|1", "limit"), ("API Error: 500", "error")):
             self.assertEqual(self.fail_with(result(text)).status, kind, text)

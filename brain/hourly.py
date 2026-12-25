@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import backup, connect, extra, files, memory, notes, obsidian, phone, segments, tools
+from .ai import DOWN
 from .collect import collect
 
 log = logging.getLogger("brain")
@@ -59,7 +60,7 @@ def run(brain, server, cfg, reading=True):
         collected, missed = step(
             "collect", lambda: collect(server, brain.vault, state, brain.remember), (0, 0))
     # After trouble with Claude, one short question comes before any slow downloading.
-    if state.get("claude") in ("logged_out", "limit", "error") and not ai.works():
+    if state.get("claude") in DOWN and not ai.works():
         brain.ai_down = True
     asked = step("commands", lambda: phone.commands(server, brain), 0)
     step("memory", lambda: memory.sync(server, brain.vault, state, brain.remember))
@@ -125,5 +126,7 @@ def run(brain, server, cfg, reading=True):
             ", but only on this PC." if not (cfg.get("BACKUP_KEY") and cfg.get("BACKUP_SSH")) else " and sent.")
     if trouble:
         line += {"logged_out": " Claude is logged out: run `claude` once and sign in.",
+                 "no_plan": " Claude does not accept the plan of the account on this PC: it has ended, a payment is due, "
+                            "or it is the wrong account.",
                  "limit": " Claude's limit is used up for now."}.get(ai.status, " Claude did not answer.")
     return line + (f" Failed steps: {', '.join(errors)}." if errors else "")

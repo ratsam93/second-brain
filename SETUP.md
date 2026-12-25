@@ -147,6 +147,7 @@ shows the last run.
 | --- | --- |
 | Anything unclear | `python -m brain doctor` |
 | "Claude is signed out" | Run `claude` and sign in |
+| "Claude does not accept the plan" | Look at your plan and payment at https://claude.ai/settings/billing. To use another account, run `claude auth login` |
 | "Claude's usage limit is used up" | Nothing. It goes on when the limit resets |
 | Nothing is read | Switch the PC on and sign in to Windows. Then the doctor |
 | The bot does not answer at all | `python -m brain connect` (only the owner of the bot), then the doctor |

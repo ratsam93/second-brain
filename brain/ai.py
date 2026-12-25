@@ -77,11 +77,16 @@ WEB = ("WebSearch", "WebFetch")
 NOT_HOME = " ".join(f"WebFetch(domain:*.{end})" for end in (*range(256), "local", "lan", "internal", "home.arpa"))
 LOGGED_OUT = re.compile(r"not logged in|run /login|log in again|oauth token|authentication_error"
                         r"|invalid (api key|authentication)", re.I)
+# Signed in, but with an account whose plan has ended, is unpaid or may not be used here.
+NO_PLAN = re.compile(r"can.t use your claude subscription|/settings/billing|does not have access to claude", re.I)
 LIMIT = re.compile(r"hit your .{0,30}limit|usage limit|rate.?limit|out of .{0,20}usage|credit balance", re.I)
 
 
+DOWN = ("logged_out", "no_plan", "limit", "error")
+
+
 class ClaudeError(RuntimeError):
-    """kind says why there is no answer: logged_out, limit or error."""
+    """kind says why there is no answer: one of DOWN."""
 
     def __init__(self, text, kind="error"):
         super().__init__(text)
@@ -90,10 +95,14 @@ class ClaudeError(RuntimeError):
 
 def trouble(code, text):
     """Sorts what Claude Code says went wrong. `code` is its own short word for it, if any."""
-    if code in ("authentication_failed", "oauth_org_not_allowed") or LOGGED_OUT.search(text):
+    if code == "oauth_org_not_allowed":
+        return "no_plan"
+    if code == "authentication_failed" or LOGGED_OUT.search(text):
         return "logged_out"
     if code in ("rate_limit", "billing_error") or LIMIT.search(text):
         return "limit"
+    if NO_PLAN.search(text):
+        return "no_plan"
     return "error"
 
 
@@ -205,7 +214,7 @@ class AI:
 
     def __init__(self, providers):
         self.providers = providers
-        self.status = "unused"  # then ok, logged_out, limit or error, from the latest call
+        self.status = "unused"  # then ok or one of DOWN, from the latest call
         self.times = []  # seconds of every call, for the report
 
     def complete(self, prompt, files=(), want=str):
@@ -245,7 +254,7 @@ class AI:
 
     def works(self):
         """Tells a hard item apart from a used-up limit or a lost connection."""
-        if self.status in ("logged_out", "limit"):
+        if self.status in ("logged_out", "no_plan", "limit"):
             return False  # it has just said so
         try:
             return bool(self.complete("Reply with the word OK."))

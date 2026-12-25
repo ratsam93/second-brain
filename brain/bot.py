@@ -582,7 +582,7 @@ class Brain:
         with ThreadPoolExecutor(2) as pool:  # two at a time; notes are written one by one
             for path, reading, hopeless in pool.map(look, waiting):
                 if reading is None:
-                    if self.ai.status in ("logged_out", "limit", "error") and not self.ai.works():
+                    if self.ai.status in ai.DOWN and not self.ai.works():
                         self.ai_down = True
                     if self.ai_down:
                         continue

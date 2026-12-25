@@ -202,6 +202,10 @@ test("each problem is told once when it starts and once when it is solved", asyn
       await hour();
       sql("UPDATE reports SET bad_since = ?", ago(7));
       await pc("POST report", { ...good, claude: "unused" }); }, /signed out/, () => pc("POST report", good)],
+    [async () => { await pc("POST report", { ...good, claude: "no_plan" });
+      await hour();
+      sql("UPDATE reports SET bad_since = ?", ago(7));
+      await pc("POST report", { ...good, claude: "unused" }); }, /plan has ended.*settings\/billing/, () => pc("POST report", good)],
     [async () => { await pc("POST report", { ...good, claude: "limit" }); sql("UPDATE reports SET bad_since = ?", ago(7)); },
       /limit/, () => pc("POST report", { ...good, claude: "unused" })],
     [async () => { sql("UPDATE reports SET backup_at = ?", ago(73));
@@ -443,7 +447,7 @@ test("a picture that becomes private while its album is collected takes the othe
 test("one bad report before the PC goes to sleep is no alarm", async () => {
   await pc("POST connect");
   await items();
-  for (const claude of ["limit", "logged_out"]) {
+  for (const claude of ["limit", "no_plan", "logged_out"]) {
     await pc("POST report", { ...good, claude });
     sql("UPDATE reports SET at = ?, bad_since = ?", ago(7), ago(7));
     await hour();

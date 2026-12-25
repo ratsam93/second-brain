@@ -228,7 +228,7 @@ Every hour the server looks for problems. You get one message when a problem sta
 solved:
 
 - something is waiting and the PC has not collected for 48 hours
-- Claude has been signed out or at its limit for over 6 hours, as far as the PC has seen
+- Claude has been signed out, without a usable plan or at its limit for over 6 hours, as far as the PC has seen
 - no backup has worked for 3 days (only after the first one)
 - your own server has not checked in for 30 minutes
 - something has been stuck for over 24 hours although the PC was on
