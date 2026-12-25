@@ -117,13 +117,13 @@ class StepsTest(Case):
     def test_one_failing_step_does_not_stop_the_others(self):
         self.server.items = [item(1, "one")]
         with mock.patch.object(connect, "connect", side_effect=OSError), \
-                mock.patch.object(Brain, "watch", side_effect=OSError):
+                mock.patch.object(Brain, "enrich", side_effect=OSError):
             line = self.run_once(AI())
-        self.assertIn("Failed steps: watch, connect", line)
+        self.assertIn("Failed steps: enrich, connect", line)
         self.assertRegex(line, r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ")
         self.assertEqual(self.server.bodies("message"), [{"text": "Saved: Learning/Note"}])
         report = self.server.bodies("report")[0]
-        self.assertEqual((report["errors"], report["read"], report["claude"]), (["watch", "connect"], 1, "ok"))
+        self.assertEqual((report["errors"], report["read"], report["claude"]), (["enrich", "connect"], 1, "ok"))
         self.assertTrue(report["backup_at"].endswith("Z"))
 
     def test_an_unreachable_server_loses_nothing(self):

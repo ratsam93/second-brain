@@ -370,21 +370,3 @@ def forget(vault, item_ids):
             meta["later_items"] = later
         write(path, render(meta, SEEN.join([first, *kept])))
     return changed
-
-
-def add_video_reading(path, reading):
-    """Put what the screens showed at the top of a reel note and fold the older reading."""
-    text = path.read_text(encoding="utf-8")
-    match = re.match(r"(---\r?\n.*?\r?\n---\r?\n)(.*)", text, re.S)
-    head, body = match.groups() if match else ("", text)
-    yours = "".join(CORRECTED.findall(body))  # stays in sight, because it is newer than any reading
-    body = CORRECTED.sub("\n\n", body)
-    parts = ["## Seen in the video", "", str(reading.get("summary") or "").strip(), ""]
-    parts += [f"- {x}" for x in strings(reading.get("shown"))]
-    for heading, key in (("Corrected", "corrections"), ("Check before relying on it", "issues")):
-        lines = strings(reading.get(key))
-        if lines:
-            parts += ["", f"### {heading}", *(f"- {x}" for x in lines)]
-    write(path, f"{head}\n" + "\n".join(parts) + ("\n\n" + yours.strip() if yours else "")
-          + "\n\n<details><summary>Earlier reading, mostly from the sound</summary>\n\n"
-          + body.strip() + "\n\n</details>\n")

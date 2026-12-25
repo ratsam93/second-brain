@@ -179,16 +179,6 @@ class CorrectTest(PhoneCase):
         meta = self.note(self.cafe)[0]
         self.assertEqual((meta["diet"], meta["area"], meta["summary"]), ("veg", "Indiranagar", "A cafe"))
 
-    def test_a_later_video_reading_leaves_the_correction_in_sight(self):
-        path = self.vault / "reels/r.md"
-        notes.write(path, notes.render({"title": "Reel", "summary": "s"}, "# Reel\n\nold reading"))
-        notes.correct(path, "the price is 500", "2026-12-23")
-        notes.add_video_reading(path, {"summary": "new", "shown": ["price 700"]})
-        seen, folded = self.text("reels/r.md").split("<details>")
-        self.assertIn("> the price is 500", seen)
-        self.assertNotIn("the price is 500", folded)
-        self.assertIn("old reading", folded)
-
     def test_an_answer_outside_the_agreed_form_changes_nothing_but_keeps_the_words(self):
         self.save()
         bad = ({"fields": {"diet": "vegan"}}, {"fields": {"private": "x"}}, {"fields": {"title": ""}},

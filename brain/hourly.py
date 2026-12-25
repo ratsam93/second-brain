@@ -54,7 +54,7 @@ def run(brain, server, cfg, reading=True):
             errors.append(name)
             return otherwise
 
-    collected = missed = read = waiting = watched = unwatched = made = 0
+    collected = missed = read = waiting = made = 0
     if reading:
         step("tools", lambda: tools.update(state, brain.remember))
         collected, missed = step(
@@ -68,8 +68,6 @@ def run(brain, server, cfg, reading=True):
         read, waiting = step("read", brain.read_waiting, (0, 0))
         if brain.no_speech:
             errors.append("speech")
-    if reading and not brain.ai_down:
-        watched, unwatched = step("watch", brain.watch, (0, 0))
     if reading and not brain.ai_down:
         made = step("enrich", lambda: brain.enrich(), 0)
     step("private recordings", lambda: phone.say_private(server, brain))
@@ -107,11 +105,11 @@ def run(brain, server, cfg, reading=True):
         "errors": list(errors)}))
 
     trouble = ai.status not in ("ok", "unused")
-    if not any((asked, collected, missed, waiting, watched, unwatched, made, linked, unlinked, placed, worked, cleaned,
+    if not any((asked, collected, missed, waiting, made, linked, unlinked, placed, worked, cleaned,
                 backed_up, errors, trouble)):
         return ""
     line = (f"{datetime.now():%Y-%m-%d %H:%M:%S} Collected {collected} items. "
-            f"Read {read} of {waiting} waiting. Watched {watched} reels, {unwatched} failed. "
+            f"Read {read} of {waiting} waiting. "
             f"Made {made} place or company notes. Connected {linked} notes, {unlinked} failed.")
     if asked:
         line += f" Did {asked} things asked for on the phone."

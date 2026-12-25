@@ -121,6 +121,46 @@ class XTest(unittest.TestCase):
                 sources.Tools().from_link("https://x.com/a/status/5")
 
 
+class LinkedVideoTest(unittest.TestCase):
+    REEL = "https://www.instagram.com/reel/a/"
+
+    def read(self, hear, last=False):
+        def download(url, folder, program):
+            Path(folder, "video.info.json").write_text(json.dumps(
+                {"title": "Three tips", "uploader": "Asha", "description": "Save this"}), encoding="utf-8")
+            return Path(folder, "video.m4a")
+        tools = sources.Tools()
+        with mock.patch.object(sources.video, "download", download), mock.patch.object(tools, "hear", side_effect=hear), \
+                mock.patch.object(sources.video, "sheets", side_effect=AssertionError("no pictures are taken")):
+            return tools.from_link(self.REEL, last)
+
+    def test_only_its_words_are_read_and_never_its_pictures(self):
+        found = self.read(["Tip one: sleep."])
+        for part in (self.REEL, "Three tips", "Asha", "Save this", "Tip one: sleep."):
+            self.assertIn(part, found.text)
+        self.assertEqual((found.files, found.issues), ([], []))
+
+    def test_a_video_without_speech_says_so(self):
+        found = self.read([""])
+        self.assertIn("Save this", found.text)
+        self.assertIn("nothing is said", found.issues[0])
+
+    def test_a_broken_speech_reader_is_waited_for(self):
+        with self.assertRaises(sources.Later):
+            self.read(sources.NoSpeech)
+        found = self.read(sources.NoSpeech, last=True)
+        self.assertIn("Save this", found.text)
+        self.assertIn("could not be turned into text", found.issues[0])
+
+    def test_only_the_sound_is_fetched(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            Path(folder, "video.m4a").write_bytes(b"x")
+            video.download(self.REEL, folder)
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("-f") + 1], "ba/b")
+
+
 class VideoTest(unittest.TestCase):
     def test_repeats_are_dropped_and_the_filled_in_slide_is_kept(self):
         a, b, b_full = still(0), still(0, .10), still(0, .115)
@@ -190,33 +230,6 @@ class BrainTest(unittest.TestCase):
                     "---\ntitle: Food reel\nurl: https://example.com/r\n---\nGrill in Jaipur")
         brain = self.brain(FakeAI({"items": [place("Demo Dhaba", "Jaipur", "non-veg")]}))
         self.assertEqual((brain.enrich(), brain.enrich()), (1, 0))
-
-    def test_watch_adds_the_screens_once_and_keeps_the_old_reading(self):
-        path = self.vault / "reels" / "A.md"
-        notes.write(path, "---\ntitle: A\nurl: https://example.com/a\n---\n\nOld words\n")
-        notes.write(self.vault / "reels" / "B.md",
-                    "---\nurl: https://example.com/b\nprivate: true\n---\n\nSecret\n")
-        ai = FakeAI()
-        ai.watch = lambda sheets, earlier: {"shown": ["Step 2"], "issues": ["Step 3 missing"]}
-        brain = self.brain(ai)
-        with mock.patch.object(video, "download"), \
-                mock.patch.object(video, "sheets", return_value=([b"x"], [0])) as made:
-            self.assertEqual(brain.watch(), (1, 0))
-            self.assertEqual(brain.watch(), (0, 0))
-        self.assertEqual(made.call_count, 1)
-        meta, body = notes.parse(path.read_text(encoding="utf-8"))
-        self.assertEqual(meta["url"], "https://example.com/a")
-        for words in ("- Step 2", "- Step 3 missing", "Old words"):
-            self.assertIn(words, body)
-
-    def test_a_failed_watch_leaves_the_note_for_next_time(self):
-        path = self.vault / "reels" / "A.md"
-        notes.write(path, "---\nurl: https://example.com/a\n---\n\nOld\n")
-        before, brain = path.read_text(encoding="utf-8"), self.brain(FakeAI())
-        with mock.patch.object(video, "download", side_effect=RuntimeError):
-            self.assertEqual(brain.watch(), (0, 1))
-        self.assertEqual(path.read_text(encoding="utf-8"), before)
-        self.assertNotIn("A.md", brain.state["watched"])
 
     def waiting(self, name, **meta):
         path = self.vault / "Inbox" / f"{name}.md"

@@ -1,4 +1,5 @@
-"""Turns a video into a few contact sheets, so an AI that reads only images can follow it.
+"""Gets the sound of a video behind a link, and turns a video file that was sent into a few contact
+sheets, so an AI that reads only images can follow it.
 
 Needs ffmpeg on PATH and nothing else. Two frames a second are compared as small grey
 pictures, repeats are dropped, and the rest are tiled in order.
@@ -89,13 +90,14 @@ def sheets(video, limit=MAX_FRAMES):
     return made, [i / RATE for i in keep]
 
 
-def download(url, folder, program="yt-dlp", sound=False):
-    """Save a public video of up to an hour. Never signs in."""
+def download(url, folder, program="yt-dlp"):
+    """Save the sound of a public video of up to an hour. Never signs in.
+
+    Some sites have sound and pictures in one file only, and then that file comes."""
     if not re.match(r"https?://", url):
         raise ValueError("not a link")
-    kind = ["-f", "bv*+ba/b", "--write-info-json"] if sound else ["-f", "bv*/b"]
     done = subprocess.run([program, "--quiet", "--no-progress", "--no-playlist",
-                           "--ignore-config", *kind, "-S", "res:720",
+                           "--ignore-config", "-f", "ba/b", "--write-info-json", "-S", "res:720",
                            "--match-filter", f"duration <=? {LONGEST}", "--max-filesize", "500M",
                            "-o", str(Path(folder, "video.%(ext)s")), "--", url],
                           capture_output=True, encoding="utf-8", errors="replace",

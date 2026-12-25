@@ -29,6 +29,9 @@ VIDEO_LINK = re.compile(
 SHEETS = ("The attached pictures are contact sheets of one video: its different screens in time "
           "order, left to right, then top to bottom, then the next sheet. Spell names the way the "
           "screens do, because the sound was turned into text by a machine.")
+HEARD = ("What is said in the video follows, turned into text by a machine, so spell names the way the title and "
+         "caption do. Nobody looked at its pictures: never guess what they show. If the speaker points to something "
+         "that is only on the screen, such as a list or a link, say so in issues.")
 PAGE_LIMIT = 3_000_000
 MAX_PICTURES = 6
 PAGE_TEXT = 30_000  # characters of one page
@@ -299,9 +302,9 @@ class Tools:
         self.tinyfish = tinyfish
         self.failing = []  # links whose video could not be downloaded since the last one that could
 
-    def download(self, url, folder, sound=False):
+    def download(self, url, folder):
         try:
-            path = video.download(url, folder, self.yt_dlp, sound=sound)
+            path = video.download(url, folder, self.yt_dlp)
         except video.NoVideo:
             raise
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
@@ -379,10 +382,9 @@ class Tools:
         if "pic.twitter.com" in short:
             with tempfile.TemporaryDirectory() as folder:
                 try:
-                    seen = self.from_video(self.download(url, folder, sound=True))
-                    result.text += f"\n\nIts video. {seen.text}"
-                    result.files = seen.files + result.files
-                    result.issues += seen.issues
+                    said = self.from_sound(self.download(url, folder), last=last)
+                    result.text += f"\n\nIts video. {said.text}"
+                    result.issues += said.issues
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                     if not result.files and not last and not isinstance(exc, video.NoVideo):
                         raise Later("its picture or video could not be read") from None
@@ -417,6 +419,22 @@ class Tools:
         return Material(f"{SHEETS}\n{about}\nSound:\n{words or '(no speech)'}",
                         [(sheet, "image/jpeg") for sheet in made], issues)
 
+    def from_sound(self, path, about="", last=True):
+        """The video behind a link: only what is said in it, with its title and caption."""
+        issues = []
+        try:
+            words = self.hear(path)
+        except NoSpeech:
+            if not last:
+                raise Later("what is said in the video could not be turned into text") from None
+            words = ""
+            issues.append("what is said in the video could not be turned into text; only its title and caption were read")
+        else:
+            if not words:
+                issues.append("nothing is said in this video, so only its title and caption were read; "
+                              "send screenshots if the screens matter")
+        return Material(f"{about}\n\n{HEARD}\nSpeech:\n{words or '(none)'}".strip(), [], issues)
+
     def from_link(self, url, last=True):
         """`last`: settle for the page or caption, because the video will not be tried again."""
         post = X_POST.match(url)
@@ -426,7 +444,7 @@ class Tools:
             return from_page(url)
         with tempfile.TemporaryDirectory() as folder:
             try:
-                path = self.download(url, folder, sound=True)
+                path = self.download(url, folder)
             except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 if not last and not isinstance(exc, video.NoVideo):
                     raise Later("the video could not be downloaded") from None
@@ -438,4 +456,4 @@ class Tools:
                 data = json.loads(info.read_text(encoding="utf-8"))
                 about = (f"Video: {url}\nTitle: {data.get('title')}\nBy: {data.get('uploader')}\n"
                          f"Caption: {str(data.get('description') or '')[:5000]}")
-            return self.from_video(path, about)
+            return self.from_sound(path, about, last)

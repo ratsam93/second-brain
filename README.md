@@ -97,7 +97,7 @@ Start a message with `private`, and it is only kept.
 </p>
 
 <table>
-  <tr><td><b>Reads what you send</b></td><td>Links, reels and videos, photos, voice notes, PDF and Word files, thoughts</td></tr>
+  <tr><td><b>Reads what you send</b></td><td>Links, what is said in reels and videos, photos, voice notes, PDF and Word files, thoughts</td></tr>
   <tr><td><b>Shows its sources</b></td><td>Facts from the source and what AI added stand apart. Advertising and claims without a source get a warning</td></tr>
   <tr><td><b>Links it</b></td><td>Topics, cities and lists get pages of their own, linked with your notes</td></tr>
   <tr><td><b>Answers from your notes</b></td><td>"Which cafes in Lisbon did I save?" The answer names the notes it used</td></tr>

@@ -39,6 +39,9 @@ Your notes are ordinary files in the folder `VAULT_DIR` in `.env`. Open it in Ob
 
 - **After a photo, a voice note or a link**, write or say what it is for, within three minutes or as a reply to it: "save this
   under food, I want to go there". The bot says that it is about the photo. If it is not, press **No, a separate note**.
+- **From a link to a video**, it reads what is said, the title and the caption. No pictures are taken from it. If nothing is said
+  or a list stands only on the screen, the note says so: send screenshots of what matters. A video *file* that you send is
+  still looked at too.
 - **It asks if it does not understand.** Press **Answer** and type or speak, or press **Skip** and it saves its best guess.
   The question comes from Claude, so when your PC is on. `/review` shows open questions again.
 - **It may ask what something is for.** If you send a photo or a link without a word, its card can hold a question, at most

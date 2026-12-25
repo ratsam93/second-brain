@@ -3,12 +3,10 @@
 import json
 import logging
 import re
-import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
-from . import ai, extra, files, memory, notes, phone, sources, video
+from . import ai, extra, files, memory, notes, phone, sources
 
 log = logging.getLogger("brain")
 MAX_LINKS = 15   # read from one message
@@ -551,57 +549,6 @@ class Brain:
         self.reply(f"Not read: {meta.get('title')} ({why}). It stays in Inbox, so nothing is lost.")
         self.made([meta], [])
         notes.write(path, notes.render(meta, body))
-
-    def watch(self):
-        """Read the screens of every reel note that has not had it done. Returns (read, failed)."""
-        done, marks = self.state.setdefault("watched", []), self.state.setdefault("watch_later", {})
-        waiting = []
-        for path in sorted(self.vault.glob("reels/*.md")):
-            if path.name in done or not sources.due(marks.get(path.name, {})):
-                continue
-            meta, body = notes.parse(path.read_text(encoding="utf-8", errors="replace"))
-            if meta.get("url") and not meta.get("private"):
-                waiting.append((path, meta, body))
-
-        def look(item):
-            path, meta, body = item
-            if self.ai_down:
-                return path, None, False
-            try:
-                with tempfile.TemporaryDirectory() as folder:
-                    sheets, _ = video.sheets(self.tools.download(meta["url"], folder))
-                reading = self.ai.watch(sheets, f"{meta.get('title', '')}\n{body}")
-                if not reading.get("shown") and not reading.get("summary"):
-                    raise ValueError("nothing recognised")
-                return path, reading, False
-            except Exception as exc:  # left for a later run
-                log.warning("%s was not watched: %s", path.stem, type(exc).__name__)
-                return path, None, isinstance(exc, video.NoVideo)
-
-        read = 0
-        with ThreadPoolExecutor(2) as pool:  # two at a time; notes are written one by one
-            for path, reading, hopeless in pool.map(look, waiting):
-                if reading is None:
-                    if self.ai.status in ai.DOWN and not self.ai.works():
-                        self.ai_down = True
-                    if self.ai_down:
-                        continue
-                    mark = marks.setdefault(path.name, {})
-                    if hopeless or sources.expired(mark):
-                        done.append(path.name)
-                        marks.pop(path.name)
-                    else:
-                        sources.put_off(mark)
-                    self.remember()
-                    continue
-                notes.add_video_reading(path, reading)
-                done.append(path.name)
-                marks.pop(path.name, None)
-                # Its places and companies are worth looking for again.
-                self.state["enriched"] = [n for n in self.state["enriched"] if n != path.name]
-                self.remember()
-                read += 1
-        return read, len(waiting) - read
 
     def enrich(self):
         """Turn places and companies inside Reel Mind's notes into their own notes."""
