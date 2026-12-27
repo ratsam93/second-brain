@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
@@ -45,6 +46,10 @@ PATIENCE = timedelta(days=3)
 MARKS = ("attempts", "tries", "trying_since", "next_try")  # what a waiting note remembers of its tries
 X_POST = re.compile(r"https?://(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com/(?:i/(?:web/)?|\w+/)"
                     r"(?:status|article)/(\d+)", re.I)
+X_PROFILE = re.compile(r"https?://(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com/(?!(?:home|explore|search|settings|messages|"
+                       r"notifications|login|compose|hashtag|share|intent|tos|privacy|i)\b)([A-Za-z0-9_]{1,15})/?(?:[?#].*)?$", re.I)
+POSTS = 5  # the newest ones of a profile
+ALMOST_EMPTY = "the page showed almost no text, so this may be incomplete"
 
 
 @dataclass
@@ -53,6 +58,7 @@ class Material:
     files: list = field(default_factory=list)  # (bytes, mime)
     issues: list = field(default_factory=list)
     heard: str = ""  # the words of a recording, without anything of ours around them
+    empty: bool = False  # the page was opened, but showed almost nothing
 
 
 class Gone(Exception):
@@ -165,6 +171,23 @@ def fetch(url):
         raise Gone(f"the site refused to show the page ({exc.code})") from None
     except (OSError, http.client.HTTPException):
         raise Later("the site did not answer") from None
+
+
+class _Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_):
+        return None
+
+
+def _behind(short):
+    """Where a short link of X leads. The page itself is not opened. "" if that is not known."""
+    try:
+        urllib.request.build_opener(_Stay).open(
+            urllib.request.Request(short, headers={"User-Agent": "personal-notes"}), timeout=20).close()
+    except urllib.error.HTTPError as exc:
+        return exc.headers.get("Location") or ""
+    except (OSError, http.client.HTTPException, ValueError):
+        pass
+    return ""
 
 
 def read_page(raw, charset="utf-8"):
@@ -289,7 +312,8 @@ def from_page(url):
         except Exception:
             result.issues[-1] = "only the caption could be read; send screenshots of the pictures"
     elif len(body) < 200 and len(about) < 80:
-        result.issues.append("the page showed almost no text, so this may be incomplete")
+        result.issues.append(ALMOST_EMPTY)
+        result.empty = True
     elif len(body) > PAGE_TEXT or len(raw) == PAGE_LIMIT:
         result.issues.append("the page is too long, so only the start was read")
     return result
@@ -315,27 +339,68 @@ class Tools:
         self.failing.clear()
         return path
 
-    def full_post(self, url):
-        """Returns (text, picture links) of a public X post, read signed out by TinyFish.
+    def _signed_out(self, url, links):
+        """A public page of X, read signed out by TinyFish. {} if that did not work.
 
-        The url must be one made by from_x: this may start a Windows .cmd file, where other
-        characters in it could be taken as commands.
+        The url must be one made by from_x or from_profile: this may start a Windows .cmd file, where
+        other characters in it could be taken as commands.
         """
         program = shutil.which(self.tinyfish)
         if not program:
-            return "", []
+            return {}
         try:
-            done = subprocess.run([program, "fetch", "content", "get", "--image-links", url],
+            done = subprocess.run([program, "fetch", "content", "get", links, url],
                                   capture_output=True, encoding="utf-8", timeout=90, **HIDDEN)
             page = json.loads(done.stdout)["results"][0]
-        except (subprocess.TimeoutExpired, ValueError, LookupError, TypeError):
-            return "", []
+        except (OSError, subprocess.TimeoutExpired, ValueError, LookupError, TypeError):
+            return {}
+        return page if isinstance(page, dict) else {}
+
+    def full_post(self, url):
+        """Returns (text, picture links) of a public X post."""
+        page = self._signed_out(url, "--image-links")
         names = {}
         for link in page.get("image_links") or []:
             found = re.match(r"https://pbs\.twimg\.com/media/([\w-]+)", link)
             if found:
                 names[found[1]] = f"https://pbs.twimg.com/media/{found[1]}?format=jpg&name=large"
         return str(page.get("text") or "").strip(), list(names.values())
+
+    def from_profile(self, name, last=True):
+        """Somebody's page on X: who they are, and their newest posts with the links in them."""
+        url, page, numbers = f"https://x.com/{name}", {}, []
+        if not shutil.which(self.tinyfish):
+            return from_page(url)
+        own = re.compile(rf"https://x\.com/{name}/status/(\d+)", re.I)
+        for _ in range(3):  # sometimes X shows only that it needs JavaScript
+            page = self._signed_out(url, "--links")
+            numbers = sorted({int(n[1]) for link in page.get("links") or [] if (n := own.match(str(link)))}, reverse=True)
+            if numbers:
+                break
+        if not numbers:
+            if not last:
+                raise Later("X did not show this profile")
+            return from_page(url)
+
+        def post(number):
+            seen = max((self._signed_out(f"https://x.com/i/status/{number}", "--links") for _ in range(2)),
+                       key=lambda p: len(str(p.get("text") or "")))
+            short = dict.fromkeys(link for link in seen.get("links") or [] if re.match(r"https://t\.co/\w+$", str(link)))
+            links = [link for link in map(_behind, [*short][:30]) if link and not X_POST.match(link)]
+            return str(seen.get("text") or "").strip(), links
+
+        with ThreadPoolExecutor(3) as several:
+            posts = [*zip(numbers, several.map(post, numbers[:POSTS]))]
+        result = Material(f"Profile on X: {url}\nTitle: {page.get('title')}\nDescription: {page.get('description')}\n\n"
+                          f"The page:\n{str(page.get('text') or '')[:5000]}")
+        for number, (text, links) in posts:
+            if text:  # other people's replies come after the post
+                result.text += f"\n\nPost https://x.com/{name}/status/{number}\n{text[:PAGE_TEXT // POSTS]}"
+                if links:
+                    result.text += "\nThe full addresses in it: " + " ".join(links)
+        result.issues.append(f"only the newest posts were read ({sum(bool(text) for _, (text, _) in posts)}), "
+                             "without their pictures and videos")
+        return result
 
     def from_x(self, number, last=True):
         """A post on X, without an account. X's own reader for embedding gives the author, the
@@ -449,6 +514,9 @@ class Tools:
         post = X_POST.match(url)
         if post:
             return self.from_x(post[1], last)
+        profile = X_PROFILE.match(url)
+        if profile:
+            return self.from_profile(profile[1], last)
         if not VIDEO_LINK.match(url):
             return from_page(url)
         with tempfile.TemporaryDirectory() as folder:

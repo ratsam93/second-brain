@@ -198,7 +198,8 @@ Google may use it and let people read it: [see the table](SETUP.md#more-free-ais
 <br>
 
 - Instagram posts with several pictures: only the caption and the first picture are read.
-- Whole posts on X need the free `tinyfish` command. Without it, only the first 280 characters are read.
+- Whole posts on X need the free `tinyfish` command. Without it, only the first 280 characters are read, and
+  nothing of a profile. With it, a profile is saved with its newest five posts and the links in them.
 - Files over 20 MB: the message is saved, but Telegram does not hand over the file.
 - AI makes mistakes. What it adds from its own knowledge stands under "Added by AI" in the note, so check that.
 </details>

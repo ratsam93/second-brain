@@ -9,6 +9,7 @@ from pathlib import Path
 from . import ai, extra, files, memory, notes, phone, sources
 
 log = logging.getLogger("brain")
+LOOKS = 3  # empty pages of one message that the AI opens itself, because each takes a minute or more
 MAX_LINKS = 15   # read from one message
 MAX_FILES = 40   # pictures given to the AI at once
 MAX_TEXT = 40000  # characters of a photo's or recording's full text in its note
@@ -92,6 +93,8 @@ class Brain:
         """
         result, later, reason = sources.Material(), [], ""
         result.said, result.spoken = [], set()  # everything heard in recordings, and in which items
+        looks = LOOKS
+        result.empty = []  # links that showed almost nothing
         result.private = False  # the person began a recording with the word "private"
         result.cut = False  # not every picture was given to the AI
         result.photo = []  # the words of photos that are deleted by now
@@ -143,6 +146,10 @@ class Brain:
                 else:
                     later, reason = [*later, link], why
                 continue
+            if one.empty:
+                if looks <= 0 or not self.look(link, one):
+                    result.empty.append(link)
+                looks -= 1
             if len(links) > 1 and len(one.text) > room:
                 result.issues.append(f"{where}too long, so only the start was read")
                 one.text = one.text[:room]
@@ -160,6 +167,19 @@ class Brain:
             del result.files[MAX_FILES:]
             result.cut = True
         return result, later, reason
+
+    def look(self, link, page):
+        """The page was almost empty, so the AI opens the link itself. True if it found something."""
+        try:
+            said = self.ai.look(link)
+        except Exception as exc:  # then the note says that the page was empty
+            log.warning("an empty page was not looked at: %s", type(exc).__name__)
+            return False
+        if said:
+            page.text += f"\n\nWhat an AI found when it opened the link or searched for it:\n{said}"
+            page.issues = [i for i in page.issues if i != sources.ALMOST_EMPTY] + [
+                "the page itself came back almost empty, so an AI looked for what it says"]
+        return bool(said)
 
     def saved(self, meta):
         """What is known of a photo or recording that was read once, was deleted since, and has to be filed
@@ -330,6 +350,9 @@ class Brain:
         self.show(paths)
         if note:
             self.reply(f"Not everything in {paths[0].stem} could be read. {note}")
+        if found.empty:
+            self.reply("This page showed me almost nothing, so I could not save what is on it: " + " ".join(found.empty)
+                       + "\nPlease send a screenshot, or the link of the post or article itself.")
         return True
 
     def wonder(self, path, why, ids):

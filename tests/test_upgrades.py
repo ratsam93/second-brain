@@ -540,6 +540,22 @@ class LinksTest(Case):
         self.assertIn("- https://s3.example/: dead link (404)", text)
         self.assertIn("only the first 15 links were read, not these: https://s15.example/ https://s16.example/", text)
 
+    def test_an_empty_page_is_opened_by_the_ai_and_you_hear_if_that_finds_nothing(self):
+        page = lambda _, url, last=True: sources.Material(f"page of {url}", issues=[sources.ALMOST_EMPTY], empty=True)
+        told = lambda: str(self.server.bodies("message"))
+        for found, links in (("They make films.", self.links[:1]), ("", self.links[:5]), (providers.ClaudeError("x"), self.links[:1])):
+            with self.subTest(found=found), mock.patch.object(sources.Tools, "from_link", page):
+                self.setUp()
+                self.ai = AI("Sites")
+                self.ai.look = mock.Mock(side_effect=[found] * 5)
+                self.server.items = [item(1, "My sites " + " ".join(links), kind="link", links=links)]
+                self.run_once(self.ai)
+                text = (self.vault / "Learning/Sites.md").read_text(encoding="utf-8")
+                self.assertEqual(self.ai.look.call_count, min(len(links), 3))
+                self.assertEqual("They make films." in self.ai.sent[0], bool(found) and isinstance(found, str))
+                self.assertEqual(sources.ALMOST_EMPTY in text, found != "They make films.")
+                self.assertEqual("showed me almost nothing" in told(), found != "They make films.")
+
     def test_one_slow_site_does_not_hold_back_the_others(self):
         self.read(self.links[:3], {self.links[1]: sources.Later("too busy")})
         self.assertIn("page of https://s2", self.ai.sent[0])

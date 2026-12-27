@@ -121,6 +121,45 @@ class XTest(unittest.TestCase):
                 sources.Tools().from_link("https://x.com/a/status/5")
 
 
+class ProfileTest(unittest.TestCase):
+    def read(self, pages, last=True):
+        """pages: what TinyFish says, by the end of the address. The last one is said again and again."""
+        self.asked = []
+
+        def signed_out(_, url, links):
+            self.asked.append(url)
+            said = pages.get(url.rsplit("/", 1)[1], [{}])
+            return said.pop(0) if len(said) > 1 else said[0]
+        with mock.patch.object(sources.Tools, "_signed_out", signed_out), \
+                mock.patch.object(sources.shutil, "which", return_value="tinyfish"), \
+                mock.patch.object(sources, "_behind", lambda short: "https://github.com/a/film" if short.endswith("abc") else ""), \
+                mock.patch.object(sources, "fetch", return_value=(b"<title>X</title>", "text/html", "utf-8")):
+            return sources.Tools().from_link("https://x.com/byte_ai?s=11", last)
+
+    def test_links(self):
+        for url in ("https://x.com/byte_ai", "https://twitter.com/byte_ai/", "https://mobile.x.com/byte_ai?s=11"):
+            self.assertEqual(sources.X_PROFILE.match(url)[1], "byte_ai", url)
+        for url in ("https://x.com/home", "https://x.com/a/status/5", "https://x.com/search?q=a", "https://x.com/i/lists/5",
+                    "https://x.com/a&calc", "https://netflix.com/a", "https://x.com/"):
+            self.assertIsNone(sources.X_PROFILE.match(url), url)
+
+    def test_the_newest_posts_and_their_links_are_read(self):
+        links = [f"https://x.com/byte_ai/status/{n}" for n in (11, 17, 12, 13, 14, 15, 16)]
+        found = self.read({"byte_ai": [{"text": "JavaScript is disabled"}, {"title": "byte", "description": "tools", "text": "p",
+                                        "links": [*links, links[0] + "/photo/1", "https://x.com/other/status/99"]}],
+                           "17": [{"text": "A film studio", "links": ["https://t.co/abc", "https://t.co/zzz", "https://x.com/tos"]}]})
+        for part in ("tools", "status/17\nA film studio\nThe full addresses in it: https://github.com/a/film"):
+            self.assertIn(part, found.text)
+        self.assertEqual({url.rsplit("/", 1)[1] for url in self.asked}, {"byte_ai", "17", "16", "15", "14", "13"})
+        self.assertFalse(found.empty)
+        self.assertIn("newest posts were read (1)", found.issues[0])
+
+    def test_a_profile_that_is_not_shown_is_waited_for_and_then_called_empty(self):
+        with self.assertRaises(sources.Later):
+            self.read({}, last=False)
+        self.assertTrue(self.read({}).empty)
+
+
 class LinkedVideoTest(unittest.TestCase):
     REEL = "https://www.instagram.com/reel/a/"
 
@@ -312,7 +351,7 @@ class ProviderTest(unittest.TestCase):
                            Stub("c", 'Sure: ```{"ids": [1]}```')])
         self.assertEqual(ai.complete("q", want=providers.parse_json), {"ids": [1]})
 
-    def run_claude(self, tools):
+    def run_claude(self, tools, claude=None):
         out = "\n".join(json.dumps(e) for e in (
             {"type": "system", "subtype": "init", "tools": tools},
             {"type": "result", "is_error": False, "result": "ok"}))
@@ -320,7 +359,7 @@ class ProviderTest(unittest.TestCase):
                 mock.patch.dict("os.environ", {"ANTHROPIC_API_KEY": "secret"}), \
                 mock.patch("subprocess.run") as run:
             run.return_value.stdout = out
-            answer = providers.Claude().complete("p", [(b"x", "image/png")])
+            answer = (claude or providers.Claude()).complete("p", [(b"x", "image/png")])
         return answer, run.call_args
 
     def test_claude_runs_without_tools_or_api_key(self):
@@ -330,6 +369,19 @@ class ProviderTest(unittest.TestCase):
         self.assertNotIn("ANTHROPIC_API_KEY", call.kwargs["env"])
         with self.assertRaises(RuntimeError):
             self.run_claude(["Bash"])
+
+    def test_the_model_and_its_effort_come_from_the_settings(self):
+        self.assertNotIn("--effort", self.run_claude([])[1].args[0])
+        claude = providers.from_settings({"CLAUDE_MODEL": "m", "CLAUDE_EFFORT": "medium"}).providers[0]
+        self.assertIn("--model m --effort medium", " ".join(self.run_claude([], claude)[1].args[0]))
+        with self.assertRaises(SystemExit):
+            providers.from_settings({"CLAUDE_EFFORT": "much"})
+
+    def test_nothing_found_behind_a_link_is_empty(self):
+        for said, found in (("NOTHING", ""), ("**NOTHING.**", ""), ("NOTHING much", "NOTHING much")):
+            stub = Stub("a", "")
+            stub.work = lambda prompt, said=said: said
+            self.assertEqual(providers.AI([stub]).look("https://a.example"), found)
 
 
 if __name__ == "__main__":
