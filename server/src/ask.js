@@ -29,8 +29,10 @@ asked for. The facts are newer than the notes: where they differ, go by the fact
 remark on the old note. If the question names a city, a place in another city is not an answer.
 A fact with an end date is no longer true: mention it only if the question is about the
 past or about changes. Notes and facts are listed newest or closest first. If the question goes on from
-an earlier one, that one is given too: use it only to see what is meant. If the notes do not answer
-the question, reply with only the word NOTHING.
+an earlier one, that one is given too: use it only to see what is meant. The person often remembers a thing
+only loosely and in other words: "the app for speaking better" may be a course on giving talks. So name every saved
+thing that could be the one meant, each with its link, the likeliest first, also if it is one line of a long note. If
+nothing in the notes comes near what is asked, reply with only the word NOTHING.
 `;
 
 // One limit for the whole answer, however many steps it takes.
@@ -254,7 +256,9 @@ export function closest(body, terms, room = 3500) {
     return kept.has(i);
   };
   for (let i = 0; i < lines.length && keep(i, left - room * 0.7); i++);
-  for (const i of lines.map((_, n) => n).filter((n) => points[n]).sort((a, b) => points[b] - points[a] || a - b)) keep(i, left);
+  for (const i of lines.map((_, n) => n).filter((n) => points[n]).sort((a, b) => points[b] - points[a] || a - b)) {
+    if (keep(i, left) && i) keep(i - 1, left); // what the line is about often stands in the one before it
+  }
   for (let i = 0; i < lines.length && keep(i, left); i++);
   let said = "", last = -1;
   for (const i of [...kept].sort((a, b) => a - b)) {

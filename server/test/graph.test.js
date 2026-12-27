@@ -158,7 +158,7 @@ test("of a long note, the model is given the start and the lines that fit the qu
   let given = "";
   model = (prompt) => (prompt.includes("Return only JSON") ? '{"topics":[],"words":["film"]}' : (given = prompt, "Bloodshot [1]"));
   assert.match(await answer(env, "7", "the github repo for video generation"), /Bloodshot \[1\]/);
-  assert.match(given, /# byte on X\n- 0 a repo[^]*\n\.\.\.\n- Bloodshot: a film studio/);
+  assert.match(given, /# byte on X\n- 0 a repo[^]*\n\.\.\.\n- 89 a repo[^\n]*\n- Bloodshot: a film studio/);
   const text = closest(body, ["github", "repo", "video"]);
   assert.ok(text.length <= 3510 && text.includes("a/bloodshot"), text.length);
   assert.equal(closest("short", ["x"]), "short");
