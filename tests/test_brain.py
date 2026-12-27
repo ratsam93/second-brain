@@ -124,32 +124,51 @@ class XTest(unittest.TestCase):
 class LinkedVideoTest(unittest.TestCase):
     REEL = "https://www.instagram.com/reel/a/"
 
-    def read(self, hear, last=False):
-        def download(url, folder, program):
+    def read(self, hear, last=False, seconds=2, pictures=None):
+        """pictures: what fetching them raises."""
+        self.fetched = []
+
+        def download(url, folder, program, pictures=False):
+            self.fetched.append("pictures" if pictures else "sound")
+            if pictures and trouble:
+                raise trouble
             Path(folder, "video.info.json").write_text(json.dumps(
                 {"title": "Three tips", "uploader": "Asha", "description": "Save this"}), encoding="utf-8")
-            return Path(folder, "video.m4a")
-        tools = sources.Tools()
+            return Path(folder, "pictures.mp4" if pictures else "video.m4a")
+        tools, trouble = sources.Tools(), pictures
         with mock.patch.object(sources.video, "download", download), mock.patch.object(tools, "hear", side_effect=hear), \
-                mock.patch.object(sources.video, "sheets", side_effect=AssertionError("no pictures are taken")):
+                mock.patch.object(sources.video, "seconds", return_value=seconds), \
+                mock.patch.object(sources.video, "sheets", return_value=([b"sheet"], [0])):
             return tools.from_link(self.REEL, last)
 
-    def test_only_its_words_are_read_and_never_its_pictures(self):
+    def test_where_someone_talks_the_pictures_are_not_even_fetched(self):
         found = self.read(["Tip one: sleep."])
         for part in (self.REEL, "Three tips", "Asha", "Save this", "Tip one: sleep."):
             self.assertIn(part, found.text)
-        self.assertEqual((found.files, found.issues), ([], []))
+        self.assertEqual((found.files, found.issues, self.fetched), ([], [], ["sound"]))
 
-    def test_a_video_without_speech_says_so(self):
-        found = self.read([""])
-        self.assertIn("Save this", found.text)
-        self.assertIn("nothing is said", found.issues[0])
+    def test_the_pictures_are_the_backup_when_hardly_anything_is_said(self):
+        for words, seconds in (("", 9), ("", 0), ("Save this now", 52)):
+            with self.subTest(words=words, seconds=seconds):
+                found = self.read([words], seconds=seconds)
+                self.assertEqual((found.files, found.issues), ([(b"sheet", "image/jpeg")], []))
+                self.assertIn(words or "(no speech)", found.text)
+                self.assertIn("Three tips", found.text)
+                self.assertEqual(self.fetched, ["sound", "pictures"])
+
+    def test_pictures_that_do_not_come_are_waited_for_and_then_named(self):
+        with self.assertRaises(sources.Later):
+            self.read([""], pictures=RuntimeError("x"))
+        for trouble, last in ((RuntimeError("x"), True), (video.NoVideo("x"), False)):
+            found = self.read([""], pictures=trouble, last=last)
+            self.assertIn("Save this", found.text)
+            self.assertIn("send screenshots", found.issues[0])
 
     def test_a_broken_speech_reader_is_waited_for(self):
         with self.assertRaises(sources.Later):
             self.read(sources.NoSpeech)
         found = self.read(sources.NoSpeech, last=True)
-        self.assertIn("Save this", found.text)
+        self.assertEqual(found.files, [(b"sheet", "image/jpeg")])
         self.assertIn("could not be turned into text", found.issues[0])
 
     def test_only_the_sound_is_fetched(self):

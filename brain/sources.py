@@ -32,6 +32,7 @@ SHEETS = ("The attached pictures are contact sheets of one video: its different 
 HEARD = ("What is said in the video follows, turned into text by a machine, so spell names the way the title and "
          "caption do. Nobody looked at its pictures: never guess what they show. If the speaker points to something "
          "that is only on the screen, such as a list or a link, say so in issues.")
+TALK = 1  # words a second. People say two or three. Below this, a video shows what it has to tell
 PAGE_LIMIT = 3_000_000
 MAX_PICTURES = 6
 PAGE_TEXT = 30_000  # characters of one page
@@ -302,9 +303,9 @@ class Tools:
         self.tinyfish = tinyfish
         self.failing = []  # links whose video could not be downloaded since the last one that could
 
-    def download(self, url, folder):
+    def download(self, url, folder, **more):
         try:
-            path = video.download(url, folder, self.yt_dlp)
+            path = video.download(url, folder, self.yt_dlp, **more)
         except video.NoVideo:
             raise
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
@@ -382,8 +383,9 @@ class Tools:
         if "pic.twitter.com" in short:
             with tempfile.TemporaryDirectory() as folder:
                 try:
-                    said = self.from_sound(self.download(url, folder), last=last)
+                    said = self.from_sound(self.download(url, folder), url, last=last)
                     result.text += f"\n\nIts video. {said.text}"
+                    result.files = said.files + result.files
                     result.issues += said.issues
                 except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
                     if not result.files and not last and not isinstance(exc, video.NoVideo):
@@ -419,8 +421,9 @@ class Tools:
         return Material(f"{SHEETS}\n{about}\nSound:\n{words or '(no speech)'}",
                         [(sheet, "image/jpeg") for sheet in made], issues)
 
-    def from_sound(self, path, about="", last=True):
-        """The video behind a link: only what is said in it, with its title and caption."""
+    def from_sound(self, path, url, about="", last=True):
+        """The video behind a link: what is said in it, with its title and caption. Its pictures are only
+        looked at if hardly anything is said."""
         issues = []
         try:
             words = self.hear(path)
@@ -428,10 +431,16 @@ class Tools:
             if not last:
                 raise Later("what is said in the video could not be turned into text") from None
             words = ""
-            issues.append("what is said in the video could not be turned into text; only its title and caption were read")
-        else:
-            if not words:
-                issues.append("nothing is said in this video, so only its title and caption were read; "
+            issues.append("what is said in the video could not be turned into text")
+        if len(words.split()) < max(1, TALK * video.seconds(path)):
+            try:
+                made, _ = video.sheets(self.download(url, path.parent, pictures=True))
+                return Material(f"{SHEETS}\n{about}\nSound:\n{words or '(no speech)'}",
+                                [(sheet, "image/jpeg") for sheet in made], issues)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                if not last and not isinstance(exc, video.NoVideo):
+                    raise Later("hardly anything is said in the video, and its pictures could not be read") from None
+                issues.append("hardly anything is said in this video and its pictures could not be read; "
                               "send screenshots if the screens matter")
         return Material(f"{about}\n\n{HEARD}\nSpeech:\n{words or '(none)'}".strip(), [], issues)
 
@@ -456,4 +465,4 @@ class Tools:
                 data = json.loads(info.read_text(encoding="utf-8"))
                 about = (f"Video: {url}\nTitle: {data.get('title')}\nBy: {data.get('uploader')}\n"
                          f"Caption: {str(data.get('description') or '')[:5000]}")
-            return self.from_sound(path, about, last)
+            return self.from_sound(path, url, about, last)

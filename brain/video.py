@@ -1,5 +1,5 @@
-"""Gets the sound of a video behind a link, and turns a video file that was sent into a few contact
-sheets, so an AI that reads only images can follow it.
+"""Gets the sound of a video behind a link, and turns a video that was sent, or in which hardly anything
+is said, into a few contact sheets, so an AI that reads only images can follow it.
 
 Needs ffmpeg on PATH and nothing else. Two frames a second are compared as small grey
 pictures, repeats are dropped, and the rest are tiled in order.
@@ -90,19 +90,30 @@ def sheets(video, limit=MAX_FRAMES):
     return made, [i / RATE for i in keep]
 
 
-def download(url, folder, program="yt-dlp"):
-    """Save the sound of a public video of up to an hour. Never signs in.
+def seconds(path):
+    """How long it lasts, or 0 if that is not known."""
+    try:
+        done = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                              capture_output=True, encoding="utf-8", timeout=60, **HIDDEN)
+        return float(done.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0
+
+
+def download(url, folder, program="yt-dlp", pictures=False):
+    """Save the sound of a public video of up to an hour, or its pictures. Never signs in.
 
     Some sites have sound and pictures in one file only, and then that file comes."""
     if not re.match(r"https?://", url):
         raise ValueError("not a link")
+    name, kind = ("pictures", ["-f", "bv*/b"]) if pictures else ("video", ["-f", "ba/b", "--write-info-json"])
     done = subprocess.run([program, "--quiet", "--no-progress", "--no-playlist",
-                           "--ignore-config", "-f", "ba/b", "--write-info-json", "-S", "res:720",
+                           "--ignore-config", *kind, "-S", "res:720",
                            "--match-filter", f"duration <=? {LONGEST}", "--max-filesize", "500M",
-                           "-o", str(Path(folder, "video.%(ext)s")), "--", url],
+                           "-o", str(Path(folder, f"{name}.%(ext)s")), "--", url],
                           capture_output=True, encoding="utf-8", errors="replace",
                           timeout=900, **HIDDEN)
-    found = [p for p in Path(folder).glob("video.*") if p.suffix != ".json"]
+    found = [p for p in Path(folder).glob(f"{name}.*") if p.suffix != ".json"]
     if done.returncode == 0 and not found:
         raise NoVideo("the video is too long or too big")
     if done.returncode and NEVER.search(done.stderr) and "try again later" not in done.stderr:
