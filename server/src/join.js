@@ -2,7 +2,7 @@
 // joined to that item, so that the PC reads both together. Also
 // "keep this photo".
 
-import { asksAloud, firstUrl, isFiling, local, notOwn } from "./message.js";
+import { asksAloud, firstUrl, isFiling, local, notOwn, seeksIt } from "./message.js";
 import { addCommand, wish } from "./cards.js";
 import { parse, think } from "./ask.js";
 import { key } from "./graph.js";
@@ -13,6 +13,7 @@ import { markup } from "./telegram.js";
 const MINUTES = 3;
 const FILED = 60; // minutes: "save it under food" can only mean what you sent last
 const WITH = 2; // seconds between a comment and what is forwarded with it
+const ASKED = 10; // minutes: "no, find that for me" can mean the note before
 const FOLLOWED = ["photo", "voice", "video", "file", "place", "link"];
 const setOf = (words) => new Set(words.split(/\s+/).map(key));
 
@@ -90,6 +91,22 @@ async function target(db, user, message, id = Number.MAX_SAFE_INTEGER, filing = 
   if (!last || !(late >= 0 && late <= (filing ? FILED : MINUTES) * 60)) return null;
   const item = await root(last);
   return fits(item) && (filing || FOLLOWED.includes(item.kind)) ? { item, sure: false, minutes: Math.round(late / 60) } : null;
+}
+
+// "No, find that for me": the note you replied to, or your last one, was a question. Returns it, or null. If the PC has
+// not taken it yet, it does not become a note either.
+export async function meant(db, user, message, words) {
+  if (!words || notOwn(message) || !seeksIt(words)) return null;
+  const one = (where, value) => db.prepare(`SELECT ${ITEM}, i.raw FROM items i WHERE i.user_id = ?1 AND ${where}`).bind(user, value).first();
+  const to = message.reply_to_message?.message_id;
+  let item = to ? await one("i.message_id = ?2", to) ?? await one("i.receipt_message = ?2 AND i.receipt_message <> 0", to)
+    : await one("i.id < ?2 ORDER BY i.id DESC LIMIT 1", Number.MAX_SAFE_INTEGER);
+  if (!to && !(message.date - item?.date <= ASKED * 60)) return null;
+  if (item?.about) item = await one("i.id = ?2", item.about);
+  if (item?.kind !== "text" || item.private || item.url || !item.typed || notOwn(JSON.parse(item.raw))) return null;
+  await db.prepare(`UPDATE items SET kind = 'question', updated_at = ?3 WHERE user_id = ?1 AND id = ?2 AND kind = 'text'
+     AND status = 'waiting' AND NOT EXISTS (SELECT 1 FROM items c WHERE c.about = ?2 AND c.about <> 0)`).bind(user, item.id, new Date().toISOString()).run();
+  return { question: item.typed };
 }
 
 // Nobody answers for a guest: then a word such as "this" or "photo" has to show it.

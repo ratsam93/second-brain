@@ -9,7 +9,7 @@ export const STOP = new Set(`a an the i my me we you it is are was were be do di
   at for with and or that this these those which what who where when how why find show tell saved save
   about any some please thing things use ka ki ke ko hai hain wala wali vala vali kya kaun kahan mera
   meri mere mujhe woh wo jo se me mein batao dikhao dikha dhundo dhoondo kaunsa kaunsi kitne kitni
-  list many much का की के को है हैं में से मेरा मेरी मेरे मुझे वाला वाली वाले क्या बताओ दिखाओ ढूंढो ढूँढो ढूंढ़ो
+  list many much remember recall something related there का की के को है हैं में से मेरा मेरी मेरे मुझे वाला वाली वाले क्या बताओ दिखाओ ढूंढो ढूँढो ढूंढ़ो
   कौन कौनसा कौनसी कहाँ कहां कितने कितनी`.split(/\s+/).map(key));
 
 const UNDERSTAND = `You turn a person's question about their own saved notes into a search. They may

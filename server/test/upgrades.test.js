@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, test } from "node:test";
 import worker from "../src/index.js";
-import { isRequest, toItem } from "../src/message.js";
+import { isRequest, seeksIt, toItem } from "../src/message.js";
 import { database, telegram } from "../dev/fakes.js";
 
 let env, tg, number;
@@ -182,6 +182,46 @@ test("a request is answered at once and one press makes it a note", async () => 
   await send({ text: "websites?" });
   assert.match(tg.calls.at(-1).text, /found nothing/);
   assert.equal(tg.calls.at(-1).reply_markup, undefined);
+});
+
+test("words about something you saved are a question, a memory is a note", () => {
+  for (const text of ["i remember there was something related to a github repo which was for video generation",
+    "I remember I saved a reel about fintech projects", "I'm looking for the cafe I saved in Jaipur", "did I save a link about SEO",
+    "can you find the plumber I saved", "please show me my notes on SEO", "ok trying to retreve the pdf i sent last week"]) {
+    assert.equal(isRequest({ text }), true, text);
+  }
+  for (const text of ["I remember there was a dog near our school", "I remember my first day at work", "looking for a job in Berlin",
+    "I am looking for a good plumber", "remember that I like green tea", "can you find cheaper tools like this online",
+    "I remember there was a website. It sold frames.", "did I lock the door", "can you save it under my notes"]) {
+    assert.equal(isRequest({ text }), false, text);
+  }
+  for (const text of ["noo i need that find that for me", "no i needed to retreve the info", "No, find it", "retrieve that", "find it in my notes"]) {
+    assert.equal(seeksIt(text), true, text);
+  }
+  for (const text of ["find this", "find it online", "no", "no find that on the web", "no i need to find a job", "I need that", "get it"]) {
+    assert.equal(seeksIt(text), false, text);
+  }
+});
+
+test("a note that was a question is answered once you say so, and does not become a note", async () => {
+  const date = Math.floor(Date.now() / 1000), wish = "github repo for video generation";
+  await send({ text: wish, date });
+  assert.equal((await items()).length, 1);
+  await send({ text: "no i needed to retreve the info", date: date + 30 });
+  assert.match(tg.calls.at(-1).text, /found nothing/);
+  assert.equal(sql("SELECT question FROM asked")[0].question, wish);
+  assert.deepEqual((await items()).map((i) => i.kind), ["question", "question"]);
+  // As a reply it also counts later.
+  await send({ text: wish, date });
+  await send({ text: "noo i need that find that for me", date: date + 9000, reply_to_message: { message_id: number } });
+  assert.equal(sql("SELECT COUNT(*) AS n FROM asked")[0].n, 2);
+  assert.ok((await items()).every((i) => i.kind === "question"));
+  // Too late, or after a link, it is a message like any other.
+  await send({ text: wish, date });
+  await send({ text: "no find that", date: date + 9000 });
+  await send({ text: "https://a.example", date: date + 9001 });
+  await send({ text: "no find that", date: date + 9002 });
+  assert.equal(sql("SELECT COUNT(*) AS n FROM asked")[0].n, 2);
 });
 
 const good = { read: 2, failed: 1, collected: 3, connected: 2, claude: "ok", backup_at: ago(1), backup_error: "",

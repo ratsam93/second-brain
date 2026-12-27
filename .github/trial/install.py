@@ -252,7 +252,7 @@ def main():
 
     again = Window("Get-Content -Raw -Encoding UTF8 (Join-Path $env:SECOND_BRAIN_SOURCE 'install.ps1') | Invoke-Expression")
     again.expect("set up already", seconds=180)
-    again.answer(r"\n> ", "6")
+    again.answer(r"\n> ", "7")  # Nothing
     again.end()
     check((PROGRAM / ".env").read_bytes() == before, "the installer can run again and changes nothing")
 

@@ -458,7 +458,7 @@ async function guestCommand(env, user, command, address) {
 
 const HELP = "Send me anything: links, photos, voice, videos, files or notes. "
   + "Start with 'private' to keep it away from AI. "
-  + "To ask, end with a question mark or start with show, find or which. "
+  + "To ask, end with a question mark or start with show, find, which or 'I remember there was'. "
   + "/status shows what is waiting and /review what needs a decision.\n\n"
   + "Say 'remember that ...' or 'always ...' to teach me a rule. /memory shows them all.\n"
   + "Say 'remind me to call Raj on Friday at 5' and I write to you then. /reminders shows what is waiting.\n"
@@ -576,7 +576,8 @@ async function used(env, me, message, words, when, edited) {
   if (later !== null) return later;
   if (!edited) {
     return await questions.answer(env, me.id, message, words, when) ?? await replyToCard(env, me.id, message)
-      ?? await memory.heed(env, me, message, words, when) ?? await joins.wanted(env, me.id, message, words, undefined, when);
+      ?? await memory.heed(env, me, message, words, when) ?? await joins.wanted(env, me.id, message, words, undefined, when)
+      ?? await joins.meant(env.DB, me.id, message, words);
   }
   return await questions.edited(env, me.id, message, words, when) ?? await replyToCard(env, me.id, message)
     ?? await memory.edited(env, me.id, message, words, when.now);

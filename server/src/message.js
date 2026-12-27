@@ -95,13 +95,35 @@ const HOW_MANY = new Set("kitne kitni kitna कितने कितनी क�
 const CHANGES = new Set(["drop", "remove", "replace", "add", "use"]);
 const NOTES = /^(what (an?|if)|which (is why|means)|who (knew|knows)|where there|list of|find (out|time)|show (up|off|don t))( |$)/;
 
+// "I remember there was something about a GitHub repo", "I am looking for the link I saved", "can you find my note on SEO":
+// also questions, if they name something that can be saved or say that it was. "I remember there was a dog" is a thought.
+const SAVED = "(?:something|(?:git ?hub|link|repo|repository|post|reel|video|note|website|site|tool|app|article|photo|picture|screenshot|pdf|file|document|page|thread|tweet|recording)s?)";
+const I_SAVED = "i (?:had |have |ve )?(?:saved|sent|shared|bookmarked|noted)";
+const RETRIEVE = "retr[a-z]*v[a-z]*"; // it is often misspelt
+const RECALLS = new RegExp(`^${START}(?:${[
+  `i (?:do |still |also |just |vaguely |kind of )*(?:remember|recall) (?:that )?(?:there (?:was|were|is) |i |saving |sending |seeing )(?=.*\\b${SAVED}\\b).+`,
+  `(?:(?:i am|i m|im) )?(?:looking for|trying to (?:find|remember|recall|${RETRIEVE})) .*\\b(?:${I_SAVED}|my notes)\\b.*`,
+  `(?:did|have|do) i (?:save|saved|have|send|sent|note|noted) .*\\b${SAVED}\\b.*`,
+  `(?:${POLITELY}|please )(?:find|show|search|look for|give|get|tell|${RETRIEVE}) .*\\b(?:${I_SAVED}|my (?:saved )?${SAVED})\\b.*`,
+].join("|")})$`);
+const ONLINE = /(^| )(online|web|internet|net|google)( |$)/;
+
+// "No, find that for me", "I needed to retrieve the info": what you sent before was a question. The word for finding
+// alone is not enough, because "find this" after a note asks the PC to look for it online.
+const OBJECT = "(?:it|that|this|them|those|that one|(?:(?:the|that|this|my) )?(?:info|information|note|notes|link|repo|thing|details|data))";
+const SEEKS = new RegExp(`^(?=no+ |nope |nahi |.*\\b${RETRIEVE}\\b|.* my notes\\b)(?:(?:no+|nope|nahi|but|please|pls) )*`
+  + `(?:i (?:just |only |really )?(?:need|needed|want|wanted|meant|am trying|was trying) (?:${OBJECT} )?)?(?:you )?(?:to )?(?:please |just )?`
+  + `(?:find|search(?: for)?|look for|get|give|show|fetch|${RETRIEVE}) (?:me )?${OBJECT}(?: back)?(?: (?:from|in) my notes)?(?: for me)?(?: (?:please|pls))?$`);
+export const seeksIt = (text) => SEEKS.test(plainly(text)) && !ONLINE.test(plainly(text));
+
 // "Show my marketing websites" is a question without its mark. When unsure it is a note: the PC looks again.
 export function isRequest(message) {
   const text = message.text?.trim() ?? "";
   const plain = key(text), words = plain.split(" ");
   // More words after a full stop or a colon: "What works: short hooks".
-  if (words.length < 2 || words.length > 12 || /\n|!|[.:;।]\s/.test(text) || notOwn(message) || isWish(text)) return false;
-  return (ASKS.has(words[0]) || plain.startsWith("how many ") || ASKS_LAST.test(plain) || words.some((w) => HOW_MANY.has(w)))
+  const recalls = words.length <= 30 && RECALLS.test(plain) && !ONLINE.test(plain);
+  if (words.length < 2 || (words.length > 12 && !recalls) || /\n|!|[.:;।]\s/.test(text) || notOwn(message) || isWish(text)) return false;
+  return recalls || (ASKS.has(words[0]) || plain.startsWith("how many ") || ASKS_LAST.test(plain) || words.some((w) => HOW_MANY.has(w)))
     && !NOTES.test(plain)
     && !words.some((w) => CHANGES.has(w));
 }
