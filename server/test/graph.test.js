@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import worker from "../src/index.js";
-import { answer as full, find, understand } from "../src/ask.js";
+import { answer as full, closest, find, understand } from "../src/ask.js";
 import { decide, key, readGraph, reviewList, saveGraph } from "../src/graph.js";
 import { database, telegram } from "../dev/fakes.js";
 
@@ -149,4 +149,19 @@ test("Telegram: a question is answered, and only the owner's buttons work", asyn
   assert.equal((await reviewList(env.DB, "7")).length, 1);
   await post({ callback_query: { id: "1", from: { id: 7 }, data } });
   assert.equal((await reviewList(env.DB, "7")).length, 0);
+});
+
+test("of a long note, the model is given the start and the lines that fit the question", async () => {
+  const repos = Array.from({ length: 90 }, (_, i) => `- ${i} a repo for 3D shapes: https://github.com/x/${i}`);
+  const body = ["# byte on X", ...repos, "- Bloodshot: a film studio, with videos and sound: https://github.com/a/bloodshot", "The end"].join("\n");
+  await saveGraph(env.DB, "7", { notes: [{ path: "long.md", title: "byte on X", body, saved: "2026-12-28" }] }, "2026-12-28T00:00:00Z");
+  let given = "";
+  model = (prompt) => (prompt.includes("Return only JSON") ? '{"topics":[],"words":["film"]}' : (given = prompt, "Bloodshot [1]"));
+  assert.match(await answer(env, "7", "the github repo for video generation"), /Bloodshot \[1\]/);
+  assert.match(given, /# byte on X\n- 0 a repo[^]*\n\.\.\.\n- Bloodshot: a film studio/);
+  const text = closest(body, ["github", "repo", "video"]);
+  assert.ok(text.length <= 3510 && text.includes("a/bloodshot"), text.length);
+  assert.equal(closest("short", ["x"]), "short");
+  assert.ok(closest("word ".repeat(3000), ["word"]).length <= 3510);
+  assert.ok(closest("w".repeat(9000), ["none"]).startsWith("www"));
 });

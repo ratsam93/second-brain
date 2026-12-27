@@ -228,7 +228,40 @@ export async function find(db, user, asked, sense, previous) {
       .bind(user, ids, match, sense.city, sense.diet, JSON.stringify(previous?.notes ?? [])),
   ]);
   // A fact carries no city or diet, so it could slip past those rules.
-  return { notes, edges: sense.city || sense.diet ? [] : edges, total: notes[0]?.total ?? 0 };
+  return { notes, edges: sense.city || sense.diet ? [] : edges, total: notes[0]?.total ?? 0, terms };
+}
+
+// Of a long note, its start and the lines that fit the question best, in their order. A word that stands in nearly every
+// line says little, so it counts for less.
+export function closest(body, terms, room = 3500) {
+  if (body.length <= room) return body;
+  const lines = body.split("\n").flatMap((line) => (line.length > 500 ? line.match(/.{1,500}(?:\s|$)|.{1,500}/g) : [line]));
+  const small = lines.map((line) => line.toLowerCase()), points = lines.map(() => 0), whole = body.toLowerCase();
+  for (const stem of new Set(terms.map((t) => (t.length > 3 ? t.replace(/s$/, "") : t)))) {
+    if (!whole.includes(stem)) continue;
+    const holding = [];
+    for (let i = 0; i < small.length; i++) if (small[i].includes(stem)) holding.push(i);
+    for (const i of holding) points[i] += 1 / holding.length;
+  }
+  const kept = new Set();
+  let left = room;
+  const keep = (i, most) => {
+    if (!kept.has(i) && lines[i].length + 5 <= most) {
+      kept.add(i);
+      left -= lines[i].length + 5; // with the mark of a gap
+      return true;
+    }
+    return kept.has(i);
+  };
+  for (let i = 0; i < lines.length && keep(i, left - room * 0.7); i++);
+  for (const i of lines.map((_, n) => n).filter((n) => points[n]).sort((a, b) => points[b] - points[a] || a - b)) keep(i, left);
+  for (let i = 0; i < lines.length && keep(i, left); i++);
+  let said = "", last = -1;
+  for (const i of [...kept].sort((a, b) => a - b)) {
+    said += `${i > last + 1 ? "...\n" : ""}${lines[i]}\n`;
+    last = i;
+  }
+  return said + (last < lines.length - 1 ? "..." : "");
 }
 
 // The number of the note a fact came from, so an answer made from facts has a source too.
@@ -307,7 +340,7 @@ async function warnings(db, user, used) {
 export async function answer(env, user, question, { previous, all, rules, until = Date.now() + LIMIT } = {}) {
   const now = Date.now();
   const sense = await understand(env, user, question, previous, now + (until - now) * 0.4);
-  const { notes, edges, total } = await find(env.DB, user, question, sense, previous);
+  const { notes, edges, total, terms } = await find(env.DB, user, question, sense, previous);
   const found = [...new Set([...notes, ...edges].map((n) => n.path).filter(Boolean))];
   const limits = [sense.city, sense.diet].filter(Boolean).join(", ");
   const none = { text: `${NONE}${limits ? ` (${limits})` : ""}.`, notes: [], found };
@@ -317,7 +350,7 @@ export async function answer(env, user, question, { previous, all, rules, until 
     said = (await think(env, `${ANSWER}${ownRules(rules)}Today: ${new Date().toISOString().slice(0, 10)}\n${earlier(previous)}Question: ${question}\n\nFacts:\n`
       + `${fit(env, edges.map((e) => fit(env, fact(e), 500) + (origin(e, notes) ? ` [${origin(e, notes)}]` : "")).join("\n"), 8000)}\n\nNotes:\n`
       + notes.map((n, i) => fit(env, `[${i + 1}] ${named(n)} (saved ${n.saved}${n.city ? `, ${n.city}` : ""}${
-        n.diet ? `, ${n.diet}` : ""})\n${fit(env, n.summary, 1000)}\n${n.body.slice(0, 3500)}`, 5000)).join("\n\n"), until)).trim();
+        n.diet ? `, ${n.diet}` : ""})\n${fit(env, n.summary, 1000)}\n${closest(n.body, terms)}`, 5000)).join("\n\n"), until)).trim();
   } catch {
     const close = notes.slice(0, 4);
     return { text: `The AI is not answering right now. These notes look closest:\n\n${

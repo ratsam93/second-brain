@@ -48,6 +48,8 @@ X_POST = re.compile(r"https?://(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com/(?:i/(?
                     r"(?:status|article)/(\d+)", re.I)
 X_PROFILE = re.compile(r"https?://(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com/(?!(?:home|explore|search|settings|messages|"
                        r"notifications|login|compose|hashtag|share|intent|tos|privacy|i)\b)([A-Za-z0-9_]{1,15})/?(?:[?#].*)?$", re.I)
+X_FILLER = re.compile(r"\s*(?:Scan to get the app\s*$|We.{1,3}ve detected that JavaScript is disabled)")
+X_THREAD = re.compile(r"\U0001F9F5|\U0001F447|\bthread\b|\b1/", re.I)
 POSTS = 5  # the newest ones of a profile
 ALMOST_EMPTY = "the page showed almost no text, so this may be incomplete"
 
@@ -176,6 +178,27 @@ def fetch(url):
 class _Stay(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_):
         return None
+
+
+def _x_card(url):
+    """X's own reader for embedding: the author, the date and the first 280 characters of a post."""
+    return json.loads(fetch("https://publish.x.com/oembed?omit_script=1&url=" + urllib.parse.quote(url, safe=""))[0])
+
+
+def _x_thread(number):
+    """A public post and what its author added below it, whole and with full addresses. "" if that did not work.
+    From FxTwitter, a free reader without an account. It is told only the number of the post."""
+    try:
+        posts = json.loads(fetch(f"https://api.fxtwitter.com/2/thread/{int(number)}")[0])["thread"]
+        return "\n\n".join(filter(None, (str(post.get("text") or "").strip() for post in posts[:30])))
+    except (Gone, Later, ValueError, LookupError, TypeError, AttributeError):
+        return ""
+
+
+def _addresses(links, but=()):
+    """Where the short links of X among these lead, without those to other posts."""
+    short = dict.fromkeys(link for link in links if re.match(r"https://t\.co/\w+$", str(link)) and link not in but)
+    return [*dict.fromkeys(link for link in map(_behind, [*short][:30]) if link and not X_POST.match(link))]
 
 
 def _behind(short):
@@ -354,7 +377,11 @@ class Tools:
             page = json.loads(done.stdout)["results"][0]
         except (OSError, subprocess.TimeoutExpired, ValueError, LookupError, TypeError):
             return {}
-        return page if isinstance(page, dict) else {}
+        if not isinstance(page, dict):
+            return {}
+        if X_FILLER.match(str(page.get("text") or "")):  # X shows this at random, in place of the words
+            page["text"] = ""
+        return page
 
     def full_post(self, url):
         """Returns (text, picture links) of a public X post."""
@@ -383,18 +410,32 @@ class Tools:
             return from_page(url)
 
         def post(number):
-            seen = max((self._signed_out(f"https://x.com/i/status/{number}", "--links") for _ in range(2)),
-                       key=lambda p: len(str(p.get("text") or "")))
-            short = dict.fromkeys(link for link in seen.get("links") or [] if re.match(r"https://t\.co/\w+$", str(link)))
-            links = [link for link in map(_behind, [*short][:30]) if link and not X_POST.match(link)]
-            return str(seen.get("text") or "").strip(), links
+            if whole := _x_thread(number):
+                return whole, []
+            address, words, links = f"https://x.com/i/status/{number}", "", []
+            try:
+                html = str(_x_card(address)["html"])
+                words, links = read_page(html.encode())[2], re.findall(r'href="(https://t\.co/\w+)"', html)
+            except (Gone, Later, ValueError, LookupError, TypeError):
+                pass
+            if not words or "\u2026" in words or X_THREAD.search(words):  # there is more than the card holds
+                for _ in range(3):
+                    seen = self._signed_out(address, "--links")
+                    text = str(seen.get("text") or "").strip()
+                    if len(text) > max(len(words), 100):
+                        words, links = text, [*links, *(seen.get("links") or [])]
+                        break
+            return words, _addresses(links, about)
 
+        about = re.findall(r"https://t\.co/\w+", str(page.get("description") or ""))  # it stands on the page of every post
         with ThreadPoolExecutor(3) as several:
             posts = [*zip(numbers, several.map(post, numbers[:POSTS]))]
         result = Material(f"Profile on X: {url}\nTitle: {page.get('title')}\nDescription: {page.get('description')}\n\n"
                           f"The page:\n{str(page.get('text') or '')[:5000]}")
+        if own_links := _addresses(about):
+            result.text += "\nThe full addresses in the description: " + " ".join(own_links)
         for number, (text, links) in posts:
-            if text:  # other people's replies come after the post
+            if text:
                 result.text += f"\n\nPost https://x.com/{name}/status/{number}\n{text[:PAGE_TEXT // POSTS]}"
                 if links:
                     result.text += "\nThe full addresses in it: " + " ".join(links)
@@ -403,27 +444,31 @@ class Tools:
         return result
 
     def from_x(self, number, last=True):
-        """A post on X, without an account. X's own reader for embedding gives the author, the
-        date and the first 280 characters; TinyFish gives long posts, articles and pictures."""
+        """A post on X, without an account. X's own card gives the start of it, FxTwitter the whole thread;
+        TinyFish gives articles and pictures, and the text if FxTwitter does not."""
         url = f"https://x.com/i/status/{number}"
         try:
-            raw, _, _ = fetch("https://publish.x.com/oembed?omit_script=1&url="
-                              + urllib.parse.quote(url, safe=""))
+            card = _x_card(url)
         except Gone:
             raise Gone("X does not show this post without an account (deleted, private or "
                        "restricted); send a screenshot if it matters") from None
-        card = json.loads(raw)
         short = read_page(card["html"].encode())[2]
-        thread = re.search(r"\U0001F9F5|\U0001F447|\bthread\b|\b1/", short, re.I)
-        full, pictures = "", []
+        thread = X_THREAD.search(short)
+        own, full, pictures = _x_thread(number), "", []
         for _ in range(3):  # about one try in three comes back cut short or without the picture
+            if own and (pictures or "pic.twitter.com" not in short):
+                break
             text, seen = self.full_post(url)
             full, pictures = max(full, text, key=len), pictures or seen
             if (not (thread or "\u2026" in short) or len(full) > max(len(short), 100)) and (
                     pictures or "pic.twitter.com" not in short):
                 break
         result = Material(f"Post on X by {card.get('author_name')}: {card['url']}\n{short}")
-        if len(full) > max(len(short), 100):
+        if own:
+            result.text += f"\n\nThe whole post, and what its author added below it:\n{own[:PAGE_TEXT]}"
+            if len(own) > PAGE_TEXT:
+                result.issues.append("the thread is too long, so only the start was read")
+        elif len(full) > max(len(short), 100):
             result.text += ("\n\nThe whole page. After the post, under Conversation, other people's "
                             f"replies can be mixed with the author's own:\n{full[:PAGE_TEXT]}")
             if len(full) > PAGE_TEXT:

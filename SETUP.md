@@ -200,7 +200,7 @@ If the smaller number is right, move the older `server-` files out of `.brain\ba
    winget install --id Obsidian.Obsidian -e
    ```
 
-2. Run `claude` and sign in. For whole X posts, also install the command `tinyfish` and sign in.
+2. Run `claude` and sign in. For the pictures of X posts, and for X profiles, also install the command `tinyfish` and sign in.
 3. Get the program: `git clone https://github.com/ratsam93/second-brain.git`, then `cd second-brain`.
 4. `copy .env.example .env` and fill it in from your password manager. The file explains every line.
    So keep a copy of the whole `.env` there: it also holds `DATABASE_ID` and `VPS_URL`, which are nowhere else.

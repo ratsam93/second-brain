@@ -88,6 +88,16 @@ class XTest(unittest.TestCase):
         self.assertIn("by Asha", found.text)
         self.assertEqual((len(found.files), found.issues), (1, []))
 
+    def test_what_the_author_added_below_is_read(self):
+        thread = json.dumps({"thread": [{"text": "A film studio"}, {"text": None}, {"text": "Code: https://github.com/a/film"}]}).encode()
+        tools, asked = sources.Tools(), []
+        with mock.patch.object(sources, "fetch", lambda url: asked.append(url) or (
+                thread if "fxtwitter" in url else x_card("A film\u2026"), "", "")), \
+                mock.patch.object(tools, "full_post") as opened:
+            found = tools.from_link("https://x.com/a/status/5?s=46")
+        self.assertIn("A film studio\n\nCode: https://github.com/a/film", found.text)
+        self.assertEqual((found.issues, opened.called, asked[1]), ([], False, "https://api.fxtwitter.com/2/thread/5"))
+
     def test_a_cut_page_is_tried_again(self):
         long = "Ten rules: " + "rule, " * 40
         tries = [("Scan to get the app", []), (long, []), ("Ten", ["https://pbs.twimg.com/media/q"])]
@@ -122,15 +132,23 @@ class XTest(unittest.TestCase):
 
 
 class ProfileTest(unittest.TestCase):
-    def read(self, pages, last=True):
-        """pages: what TinyFish says, by the end of the address. The last one is said again and again."""
+    def read(self, pages, last=True, cards=None, threads=None):
+        """pages: what TinyFish says, by the end of the address. The last one is said again and again.
+        cards: the html of X's own cards, and threads: what FxTwitter says, by the number of the post."""
         self.asked = []
+
+        def card(url):
+            if (cards or {}).get(url.rsplit("/", 1)[1]):
+                return {"html": cards[url.rsplit("/", 1)[1]]}
+            raise sources.Gone("no card")
+        threads = threads or {}
 
         def signed_out(_, url, links):
             self.asked.append(url)
             said = pages.get(url.rsplit("/", 1)[1], [{}])
             return said.pop(0) if len(said) > 1 else said[0]
-        with mock.patch.object(sources.Tools, "_signed_out", signed_out), \
+        with mock.patch.object(sources.Tools, "_signed_out", signed_out), mock.patch.object(sources, "_x_card", card), \
+                mock.patch.object(sources, "_x_thread", lambda number: threads.get(str(number), "")), \
                 mock.patch.object(sources.shutil, "which", return_value="tinyfish"), \
                 mock.patch.object(sources, "_behind", lambda short: "https://github.com/a/film" if short.endswith("abc") else ""), \
                 mock.patch.object(sources, "fetch", return_value=(b"<title>X</title>", "text/html", "utf-8")):
@@ -147,12 +165,38 @@ class ProfileTest(unittest.TestCase):
         links = [f"https://x.com/byte_ai/status/{n}" for n in (11, 17, 12, 13, 14, 15, 16)]
         found = self.read({"byte_ai": [{"text": "JavaScript is disabled"}, {"title": "byte", "description": "tools", "text": "p",
                                         "links": [*links, links[0] + "/photo/1", "https://x.com/other/status/99"]}],
-                           "17": [{"text": "A film studio", "links": ["https://t.co/abc", "https://t.co/zzz", "https://x.com/tos"]}]})
-        for part in ("tools", "status/17\nA film studio\nThe full addresses in it: https://github.com/a/film"):
+                           "17": [{"text": "A film studio" + "." * 100, "links": ["https://t.co/abc", "https://t.co/zzz", "https://x.com/tos"]}]})
+        for part in ("tools", "status/17\nA film studio" + "." * 100 + "\nThe full addresses in it: https://github.com/a/film"):
             self.assertIn(part, found.text)
         self.assertEqual({url.rsplit("/", 1)[1] for url in self.asked}, {"byte_ai", "17", "16", "15", "14", "13"})
         self.assertFalse(found.empty)
         self.assertIn("newest posts were read (1)", found.issues[0])
+
+    def test_short_posts_come_from_the_card_and_the_link_of_the_profile_is_named_once(self):
+        found = self.read({"byte_ai": [{"title": "byte", "description": "Code: https://t.co/1abc", "text": "p",
+                                        "links": ["https://x.com/byte_ai/status/17", "https://x.com/byte_ai/status/16"]}],
+                           "16": [{"text": "", "links": []}, {"text": "The long words. " * 20, "links": ["https://t.co/1abc"]}]},
+                          cards={"17": '<p>Reviews <a href="https://t.co/2abc">t.co/2abc</a></p>', "16": "<p>The long\u2026</p>"})
+        self.assertNotIn("https://x.com/i/status/17", self.asked)
+        self.assertEqual(self.asked.count("https://x.com/i/status/16"), 2)
+        self.assertIn("status/17\nReviews", found.text)
+        self.assertTrue(found.text.endswith("The long words."), found.text[-200:])
+        self.assertEqual(found.text.count("https://github.com/a/film"), 2)
+        self.assertIn("in the description: https://github.com/a/film", found.text)
+
+    def test_a_thread_is_read_without_opening_the_post(self):
+        found = self.read({"byte_ai": [{"text": "p", "links": ["https://x.com/byte_ai/status/17"]}]},
+                          threads={"17": "A studio\n\nCode: https://github.com/a/film"})
+        self.assertEqual(self.asked, ["https://x.com/byte_ai"])
+        self.assertIn("status/17\nA studio\n\nCode: https://github.com/a/film", found.text)
+
+    def test_what_x_shows_in_place_of_a_page_is_not_taken_for_its_words(self):
+        for said, kept in (("Scan to get the app", ""), ("We\u2019ve detected that JavaScript is disabled in this browser.", ""),
+                           ("Scan to get the app I made", "Scan to get the app I made")):
+            done = mock.Mock(stdout=json.dumps({"results": [{"text": said}]}))
+            with mock.patch.object(sources.shutil, "which", return_value="tinyfish"), \
+                    mock.patch.object(sources.subprocess, "run", return_value=done):
+                self.assertEqual(sources.Tools().full_post("https://x.com/i/status/5"), (kept, []))
 
     def test_a_profile_that_is_not_shown_is_waited_for_and_then_called_empty(self):
         with self.assertRaises(sources.Later):
