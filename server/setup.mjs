@@ -327,8 +327,8 @@ export async function setup(w = world) {
   async function later() {
     say("\nThis PC is set up already. What would you like to do?\n");
     say("  1  Finish or repair the setup\n  2  Add free AIs\n  3  Let Claude Code on this PC read my notes (MCP)");
-    say("  4  Let Claude on the web and phone read my notes (MCP)\n  5  Check that all is well\n  6  Nothing");
-    const wish = await choose("> ", 6), guest = stored().SERVER_KIND === "guest";
+    say("  4  Let Claude on the web and phone read my notes (MCP)\n  5  Check that all is well\n  6  Get the newest version\n  7  Nothing");
+    const wish = await choose("> ", 7), guest = stored().SERVER_KIND === "guest";
     if (guest && [2, 3, 4].includes(wish)) return say("The owner of the bot decides about AIs. For your own Claude, send the bot /claude.");
     if (wish === 1) await finish(!guest);
     if (wish === 2) {
@@ -337,6 +337,7 @@ export async function setup(w = world) {
     }
     if (wish === 3 || wish === 4) await toClaude(wish === 3);
     if (wish === 5) await python("doctor");
+    if (wish === 6) await python("update");
   }
 
   say("Second brain: setup\n===================");
