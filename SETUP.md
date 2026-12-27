@@ -149,6 +149,7 @@ shows the last run.
 | What you notice | What to do |
 | --- | --- |
 | Anything unclear | `python -m brain doctor` |
+| "Node.js" needs you (bot owners only) | Install Node.js 24 or newer: `winget install --id OpenJS.NodeJS.LTS -e` |
 | "Claude is signed out" | Run `claude` and sign in |
 | "Claude does not accept the plan" | Look at your plan and payment at https://claude.ai/settings/billing. To use another account, run `claude auth login` |
 | "Claude's usage limit is used up" | Nothing. It goes on when the limit resets |
