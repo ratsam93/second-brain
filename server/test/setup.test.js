@@ -207,6 +207,22 @@ test("later it only adds: a wrong key is refused, a right one reaches the server
   assert.match(readFileSync(p.envFile, "utf8"), /^SERVER_KIND=pc\r\nSERVER_URL=http:\/\/127\.0\.0\.1:8799\r\nSERVER_KEY=x\r\n# mine\r\nGROQ_API_KEY=/);
 });
 
+test("the existing setup menu can get the newest version without changing other choices", async () => {
+  const envText = "SERVER_KIND=pc\nSERVER_URL=http://127.0.0.1:8799\nSERVER_KEY=x\n";
+  const update = person([["What would you like", "7"]], { envText });
+  await update.go();
+  assert.ok(update.said.some((s) => s.includes("7  Get the newest version")));
+  assert.deepEqual(update.shown, ["python -m brain update"]);
+
+  const check = person([["What would you like", "5"]], { envText });
+  await check.go();
+  assert.deepEqual(check.shown, ["python -m brain doctor"]);
+
+  const nothing = person([["What would you like", "6"]], { envText });
+  await nothing.go();
+  assert.deepEqual(nothing.shown, []);
+});
+
 test("only the sender of the code becomes the owner", async () => {
   const p = person([...start("2"), ["Token", TOKEN]], { updates: () => [
     { update_id: 1, message: { chat: { type: "private" }, from: { id: 666 }, text: "hello" } },
