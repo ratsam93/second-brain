@@ -209,16 +209,16 @@ test("later it only adds: a wrong key is refused, a right one reaches the server
 
 test("the existing setup menu can get the newest version without changing other choices", async () => {
   const envText = "SERVER_KIND=pc\nSERVER_URL=http://127.0.0.1:8799\nSERVER_KEY=x\n";
-  const update = person([["What would you like", "7"]], { envText });
+  const update = person([["What would you like", "6"]], { envText });
   await update.go();
-  assert.ok(update.said.some((s) => s.includes("7  Get the newest version")));
+  assert.ok(update.said.some((s) => s.includes("6  Get the newest version")));
   assert.deepEqual(update.shown, ["python -m brain update"]);
 
   const check = person([["What would you like", "5"]], { envText });
   await check.go();
   assert.deepEqual(check.shown, ["python -m brain doctor"]);
 
-  const nothing = person([["What would you like", "6"]], { envText });
+  const nothing = person([["What would you like", "7"]], { envText });
   await nothing.go();
   assert.deepEqual(nothing.shown, []);
 });
